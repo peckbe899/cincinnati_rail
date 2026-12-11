@@ -295,7 +295,8 @@ def street_map(N, W, H):
     from shapely.geometry import LineString, Point
     from shapely.ops import unary_union, polygonize_full
     bf = SP + f'picks22_guided/22-{N}/edges_ben.json'; B = json.load(open(bf, encoding='utf8'))
-    L, SH = SM.editor_lines(N, W, H, json.load(open(U + f'{N}_edges.json', encoding='utf8')), B)
+    L, SH = SM.editor_lines(N, W, H, json.load(open(U + f'{N}_edges.json', encoding='utf8')), B, deck=True)
+    D = [l for l in L if l['kind'] == 'deck']; L = [l for l in L if l['kind'] != 'deck']   # bridge and viaduct deck edges (10 December 2026): never closing a block
     def ext(l):
         a, b = np.array(l['a'], float), np.array(l['b'], float); d = (b - a) / np.hypot(*(b - a)); return LineString([a - d * SM_TOL, b + d * SM_TOL])
     ls = [LineString([l['a'], l['b']]) for l in L]; paper = unary_union([LineString([s['a'], s['b']]) for s in SH])
@@ -314,7 +315,8 @@ def street_map(N, W, H):
     sm = dict(plate=N, size=[W, H], source=f'picks22_guided/22-{N}/edges_ben.json', source_saved_at=B.get('saved_at'), tolerance_px=SM_TOL, sheet_edge_px=60.0,
               note="Ben's ground truth street sides. Open ends are meant: a street that carries on to another sheet, or stops at the creek, canal or railway, is left open.",
               counts=dict(lines=len(L), length_px=round(sum(l.length for l in ls)), by_kind=kinds, blocks=len(blocks), open_ends=len(ends), open_at_sheet_edge=sum(e['where'] == 'sheet_edge' for e in ends), open_inside=sum(e['where'] == 'inside' for e in ends)),
-              lines=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind=l['kind'], name=l['name']) for l in L], blocks=blocks, open_ends=ends)
+              lines=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind=l['kind'], name=l['name']) for l in L], blocks=blocks, open_ends=ends,
+              decks=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind='deck', name=l['name']) for l in D])
     return sm, P, B
 
 
@@ -371,7 +373,9 @@ def map_labels(N, verbose=True, val_x=None):
     street, rc = street_rays(L, blk, stop, ah, ftpi, sid)
     lab = np.full((h, w), 255, np.uint8); lab[street & (blk == 0) & (narrow == 0)] = 0; lab[blk > 0] = 1
     lab[edge_band(lab)] = 255; lab[~ah] = 255
-    pos = [(l['a'], l['b']) for l in L if l['kind'] in ('printed', 'drawn')]; blank_l = [(l['a'], l['b']) for l in L if l['kind'] in ('sheet_edge', 'no_printed_line')]
+    dk = [(l['a'], l['b']) for l in sm.get('decks', [])]   # bridge and viaduct deck edges: neither block nor street. Not taught along them, in area or lines
+    if dk: lab[cv2.dilate(raster(dk, (h, w), 1.0 / K, 1), np.ones((2 * ((LINE + GAP) // K) + 3,) * 2, np.uint8)) > 0] = 255
+    pos = [(l['a'], l['b']) for l in L if l['kind'] in ('printed', 'drawn')]; blank_l = [(l['a'], l['b']) for l in L if l['kind'] in ('sheet_edge', 'no_printed_line')] + dk
     blank = cv2.dilate(raster(blank_l, (H, W), 1.0, LINE), np.ones((2 * (LINE + GAP) + 1,) * 2, np.uint8)) > 0
     wrong = [(s['a'], s['b']) for s in B['lines'] if s.get('verdict') == 'wrong']
     taught = cv2.resize(lab, (W, H), interpolation=cv2.INTER_NEAREST) != 255
@@ -383,7 +387,7 @@ def map_labels(N, verbose=True, val_x=None):
     val = np.zeros((h, w), np.uint8); val[:, vx:] = 1
     counts = dict(size_half=[w, h], size_full=[W, H], ft_per_inch=ftpi, faces=len(P), blocks_taught=sum(b['narrow_px'] >= NARROW for b in sm['blocks']), narrow_faces_untaught=sum(b['narrow_px'] < NARROW for b in sm['blocks']),
                   block=int((lab == 1).sum()), street=int((lab == 0).sum()), untaught=int((lab == 255).sum()), paper=int(ah.sum()),
-                  line_pos=int((t == 1).sum()), line_neg=int((t == 0).sum()), line_unscored=int((t == 255).sum()), lines_pos=len(pos), lines_blank=len(blank_l), lines_wrong=len(wrong), rays=rc,
+                  line_pos=int((t == 1).sum()), line_neg=int((t == 0).sum()), line_unscored=int((t == 255).sum()), lines_pos=len(pos), lines_blank=len(blank_l), lines_wrong=len(wrong), deck_edges=len(dk), rays=rc,
                   val_x_half=vx, val_block=int(((lab == 1) & (val == 1)).sum()), val_street=int(((lab == 0) & (val == 1)).sum()),
                   val_line_pos=int((t[:, 2 * vx:] == 1).sum()), val_line_neg=int((t[:, 2 * vx:] == 0).sum()), val_paper_share=round(float(ah[:, vx:].sum() / max(1, ah.sum())), 4))
     if verbose: print(N, 'map', json.dumps({k: v for k, v in counts.items() if k != 'rays'}), flush=True)
@@ -396,7 +400,7 @@ def make_map(N, out, val_x=None):
     cv2.imwrite(d + 'img.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 92]); F['img.jpg'] = dict(made=f'cufp/22-{N}.jpg at half size (INTER_AREA), JPEG 92, as make_labels.py')
     save_png(d + 'label.png', lab); F['label.png'] = dict(made='Ben\'s closed blocks 1; street by rays from his lines (street_rays); 255 elsewhere')
     save_png(d + 'edge.png', edge); F['edge.png'] = dict(made='his printed and drawn lines, 1 px at half size')
-    save_png(d + 'lines.png', t); F['lines.png'] = dict(made='his printed and drawn lines positive (LINE 3, GAP 4 margin 255); sheet-edge and no-printed-line sides 255; negatives on taught ground and along his wrong lines')
+    save_png(d + 'lines.png', t); F['lines.png'] = dict(made='his printed and drawn lines positive (LINE 3, GAP 4 margin 255); sheet-edge, no-printed-line and deck-edge sides 255; negatives on taught ground and along his wrong lines')
     save_png(d + 'valmask.png', val); F['valmask.png'] = dict(made=f'1 = validation: x >= {counts["val_x_half"]} half px' + (' (int(0.75 * width): the right-hand quarter of the image)' if val_x is None else ' (--val-x)'), val_x_half=counts['val_x_half'])
     F['area_in.png'] = copy(U + f'{N}_pred_{AREA_IN}.png', d + 'area_in.png'); F['area_in.png']['note'] = f'out of sample: {AREA_IN} was not trained on {N} (the batch\'s own map)'
     json.dump(sm, open(d + 'streetmap.json', 'w', encoding='utf8', newline='\n'), separators=(',', ':')); F['streetmap.json'] = dict(made='street_map.editor_lines + street_map.py\'s closing, from his edits')

@@ -13,6 +13,9 @@ Writes streetmap/22-N.json:
   lines      every street side: a, b (plate px), kind (printed | sheet_edge | drawn | no_printed_line), name
   blocks     the shapes the lines close into (ends within --tol px count as meeting: "1px on this is a rounding error")
   open_ends  line ends that meet no other line, each marked sheet_edge (within --edge px of the paper's edge) or inside
+  decks      the edges of bridge and viaduct decks Ben marked (key D in the line editor, 10 December 2026): a street or
+             track on a level above the ground. They are not street sides: they close no block and cut no street, and
+             the streets and blocks under a deck are the ground's own lines
 
 Open ends are meant. Ben: "I did not close any streets that continue on other sheets. if we close them, it only makes
 it so that the road 'ends' on this sheet. Any road that continues is kept open." The same holds where a street stops at
@@ -34,12 +37,14 @@ import edit_server as es  # noqa: E402
 def arg(name, default):
     return float(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
 
-def editor_lines(N, W, H, edges, ben=None):
+def editor_lines(N, W, H, edges, ben=None, deck=False):
     """the plate's lines as the line editor shows them (edit_server.clean of `edges`, the plate's N_edges.json, plus the
     sheet's outline) with Ben's edits applied (`ben`, his edges_ben.json, or None): a line he deleted is gone, a line he
     moved is where he put it, a line he drew is added, and a line he never touched stands if it was shown to him (on a
     printed line, not settled, or sheet edge). Returns (lines, sheet): every line as dict(a, b, kind, name, moved) with
-    kind printed | sheet_edge | drawn | no_printed_line, and the sheet outline's pieces (edit_server.sheet)"""
+    kind printed | sheet_edge | drawn | no_printed_line, and the sheet outline's pieces (edit_server.sheet).
+    A line he marked as the edge of a bridge or viaduct deck (key D, "deck": true; 10 December 2026) is neither a block
+    nor a street side: it is left out, unless deck=True, when it comes back with kind 'deck'"""
     SH = es.sheet(N, W, H); E = es.clean(edges) + SH; B = ben or dict(lines=[])
     key = lambda a, b: tuple(round(v) for v in a + b); by = {key(l['a0'], l['b0']): l for l in B['lines'] if not l.get('added')}
     KIND = dict(green='printed', orange='printed', sheet='sheet_edge'); L = []
@@ -47,16 +52,17 @@ def editor_lines(N, W, H, edges, ben=None):
         s = by.get(key(e['a'], e['b']))
         if s:
             if s.get('verdict') == 'wrong': continue
-            L.append(dict(a=s['a'], b=s['b'], kind='no_printed_line' if s.get('verdict') == 'none' else KIND.get(e['state'], 'printed'), name=e.get('name', ''), moved=bool(s.get('moved'))))
+            L.append(dict(a=s['a'], b=s['b'], kind='deck' if s.get('deck') else 'no_printed_line' if s.get('verdict') == 'none' else KIND.get(e['state'], 'printed'), name=e.get('name', ''), moved=bool(s.get('moved'))))
         elif e['state'] in KIND: L.append(dict(a=e['a'], b=e['b'], kind=KIND[e['state']], name=e.get('name', ''), moved=False))
-    L += [dict(a=l['a'], b=l['b'], kind='no_printed_line' if l.get('verdict') == 'none' else 'drawn', name='', moved=False) for l in B['lines'] if l.get('added') and l.get('verdict') != 'wrong']
-    return [l for l in L if np.hypot(l['b'][0] - l['a'][0], l['b'][1] - l['a'][1]) > 0.05], SH
+    L += [dict(a=l['a'], b=l['b'], kind='deck' if l.get('deck') else 'no_printed_line' if l.get('verdict') == 'none' else 'drawn', name='', moved=False) for l in B['lines'] if l.get('added') and l.get('verdict') != 'wrong']
+    return [l for l in L if np.hypot(l['b'][0] - l['a'][0], l['b'][1] - l['a'][1]) > 0.05 and (deck or l['kind'] != 'deck')], SH
 
 def main():
     N = sys.argv[1]; TOL = arg('--tol', 1.5); EDGE = arg('--edge', 60.0)
     bf = f'picks22_guided/22-{N}/edges_ben.json'; B = json.load(open(bf, encoding='utf8'))
     im = cv2.imread(f'cufp/22-{N}.jpg'); H, W = im.shape[:2]
-    L, SH = editor_lines(N, W, H, json.load(open(f'unet_data/{N}_edges.json', encoding='utf8')), B)
+    L, SH = editor_lines(N, W, H, json.load(open(f'unet_data/{N}_edges.json', encoding='utf8')), B, deck=True)
+    D = [l for l in L if l['kind'] == 'deck']; L = [l for l in L if l['kind'] != 'deck']   # deck edges: kept apart, never closing a block
     def ext(l):
         a, b = np.array(l['a'], float), np.array(l['b'], float); d = (b - a) / np.hypot(*(b - a)); return LineString([a - d * TOL, b + d * TOL])
     ls = [LineString([l['a'], l['b']]) for l in L]; paper = unary_union([LineString([s['a'], s['b']]) for s in SH])
@@ -74,8 +80,9 @@ def main():
     kinds = {k: [sum(1 for l in L if l['kind'] == k), round(sum(ls[i].length for i, l in enumerate(L) if l['kind'] == k))] for k in ('printed', 'drawn', 'sheet_edge', 'no_printed_line')}
     out = dict(plate=N, size=[W, H], source=bf, source_saved_at=B.get('saved_at'), tolerance_px=TOL, sheet_edge_px=EDGE,
                note="Ben's ground truth street sides. Open ends are meant: a street that carries on to another sheet, or stops at the creek, canal or railway, is left open.",
-               counts=dict(lines=len(L), length_px=round(sum(l.length for l in ls)), by_kind=kinds, blocks=len(blocks), open_ends=len(ends), open_at_sheet_edge=sum(e['where'] == 'sheet_edge' for e in ends), open_inside=sum(e['where'] == 'inside' for e in ends)),
-               lines=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind=l['kind'], name=l['name']) for l in L], blocks=blocks, open_ends=ends)
+               counts=dict(lines=len(L), length_px=round(sum(l.length for l in ls)), by_kind=kinds, blocks=len(blocks), open_ends=len(ends), open_at_sheet_edge=sum(e['where'] == 'sheet_edge' for e in ends), open_inside=sum(e['where'] == 'inside' for e in ends), deck_edges=len(D)),
+               lines=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind=l['kind'], name=l['name']) for l in L], blocks=blocks, open_ends=ends,
+               decks=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind='deck', name=l['name']) for l in D])
     os.makedirs('streetmap', exist_ok=True); f = f'streetmap/22-{N}.json'
     json.dump(out, open(f, 'w', encoding='utf8', newline='\n'), separators=(',', ':')); print(f, json.dumps(out['counts']))
     print('blocks under 60 px across (alleys closed at both ends, or slivers):', [(b['id'], b['narrow_px'], b['area_px']) for b in blocks if b['narrow_px'] < 60])
@@ -83,6 +90,7 @@ def main():
     for p in P: cv2.fillPoly(ov, [(np.array(p.exterior.coords) * sc).astype(np.int32)], tuple(int(v) for v in rng.integers(60, 230, 3)))
     c = (c * 0.5 + ov * 0.5).astype(np.uint8); COL = dict(printed=(0, 90, 0), drawn=(200, 0, 200), sheet_edge=(180, 140, 0), no_printed_line=(255, 90, 0))
     for l in L: cv2.line(c, tuple((np.array(l['a']) * sc).astype(int).tolist()), tuple((np.array(l['b']) * sc).astype(int).tolist()), COL[l['kind']], 2, cv2.LINE_AA)
+    for l in D: cv2.line(c, tuple((np.array(l['a']) * sc).astype(int).tolist()), tuple((np.array(l['b']) * sc).astype(int).tolist()), (255, 110, 190), 3, cv2.LINE_AA)   # deck edges: violet
     for b, p in zip(blocks, P): q = p.representative_point(); cv2.putText(c, str(b['id']), (int(q.x * sc) - 8, int(q.y * sc) + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 2, cv2.LINE_AA)
     for e in ends: cv2.circle(c, (int(e['at'][0] * sc), int(e['at'][1] * sc)), 8, (200, 120, 0) if e['where'] == 'sheet_edge' else (0, 0, 255), 2)
     cv2.imwrite(f'unet_data/{N}_streetmap.jpg', c, [cv2.IMWRITE_JPEG_QUALITY, 88])

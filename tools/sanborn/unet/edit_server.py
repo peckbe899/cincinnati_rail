@@ -21,6 +21,11 @@ make_labels.py reads.
 
 Ben, 18 November 2026: "i need to tell you where they are, you're missing a lot" (the railroad tracks). The tracks are
 kept in their own file, picks22_guided/22-N/rail_ben.json, never in edges_ben.json: that one is the street lines only.
+
+Ben, 10 December 2026, on the bridges of plate 51 and the Ludlow viaduct of 44: a bridge or viaduct "is not technically
+part of the blocks and it isn't a part of the streets either". Key D marks a line as the edge of a deck (a street or
+track on a level above the ground); it is saved in edges_ben.json as "deck": true on that line. street_map.editor_lines
+leaves deck lines out of the street sides (so they never close a block or cut a street) unless asked for them.
 """
 import json, os, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

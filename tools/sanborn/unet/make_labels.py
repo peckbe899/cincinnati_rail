@@ -293,6 +293,9 @@ if os.path.exists(_bf):
     for s_ in json.load(open(_bf, encoding='utf8')).get('lines', []):
         old = (s_['a0'], s_['b0']); new = (np.array(s_['a'], float), np.array(s_['b'], float)); v_ = s_.get('verdict'); nben += 1
         changed = s_.get('moved') or s_.get('added')
+        if s_.get('deck') and v_ != 'wrong':   # Ben, 10 December 2026: the edge of a bridge or viaduct deck is neither block nor street side: not verified, not taught
+            VER = [e_ for e_ in VER if not _same(e_[0], e_[1], *old) and not _same(e_[0], e_[1], *new)]
+            strip(bblank, np.array(old[0], float) / K, np.array(old[1], float) / K, UNSURE); strip(bblank, new[0] / K, new[1] / K, UNSURE); continue
         if v_ in ('wrong', 'none') or s_.get('moved'): VER = [e_ for e_ in VER if not _same(e_[0], e_[1], *old)]
         if (v_ == 'wrong' or s_.get('moved')) and not s_.get('added'): strip(bblank, np.array(old[0], float) / K, np.array(old[1], float) / K, UNSURE)
         if v_ == 'ok':
