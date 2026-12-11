@@ -21,7 +21,7 @@ label{cursor:pointer}
 <div id="bar">
  <span class="grp"><b>Plate</b> <select id="plate"></select></span>
  <span class="sep"></span>
- <span class="grp"><button id="bOk" title="1">1 Correct</button> <button id="bNone" title="3">3 Street side, no printed line</button> <button id="bDeck" title="D">D Bridge / viaduct deck</button> <button id="bClear" title="0">0 Put back as it was</button></span>
+ <span class="grp"><button id="bOk" title="1">1 Correct</button> <button id="bNone" title="3">3 Street side, no printed line</button> <button id="bEdge" title="4">4 Edge of the map</button> <button id="bDeck" title="D">D Bridge / viaduct deck</button> <button id="bClear" title="0">0 Put back as it was</button></span>
  <span class="sep"></span>
  <span class="grp"><button id="bCorner" title="C">C Close corners</button> <button id="bJoin" title="J">J Join into one</button></span>
  <span class="sep"></span>
@@ -48,6 +48,7 @@ label{cursor:pointer}
  <div><span class="sw" style="background:#ff8c00"></span>not settled &nbsp; <span class="sw" style="background:#999"></span>today-only &nbsp; <span class="sw" style="background:#00c8d8"></span>sheet edge</div>
  <div style="margin-top:3px"><span class="sw" style="background:#39ff14;height:6px"></span>you: correct &nbsp; <span class="sw" style="background:#ff2020;height:6px"></span>you: deleted (shown only when ticked) &nbsp; <span class="sw" style="background:#ff40ff;height:6px"></span>you: moved or drew</div>
  <div style="margin-top:3px"><span class="sw" style="background:#c77dff;height:6px;outline:2px solid #000"></span>you: edge of a bridge or viaduct deck (neither block nor street)</div>
+ <div style="margin-top:3px"><span class="sw" style="background:repeating-linear-gradient(90deg,#111 0 9px,#fff 9px 12px,#111 12px 14px,#fff 14px 17px);height:5px;outline:2px solid #fff"></span>you: edge of the map, where the plate is cut off (neither street nor block side)</div>
  <div style="margin-top:3px"><span class="sw" style="background:#ffe600;height:6px"></span>you: railroad (ticks across) &nbsp; <span class="sw" style="background:#ffe600;height:6px"></span>you: streetcar (dashes)</div>
  <div style="margin-top:3px"><span class="sw" style="background:#ff8c00;height:6px"></span>railroad or streetcar found by the rules, not checked. Click it, then <kbd>K</kbd> keeps it, <kbd>Del</kbd> removes it; moving a point also makes it yours. Ticking "my tracks are all the rail on this plate" keeps every one that is left</div>
  <h4 style="margin-top:8px">Controls</h4>
@@ -58,6 +59,7 @@ label{cursor:pointer}
  <tr><td>Double-click</td><td>select the whole street the line belongs to</td></tr>
  <tr><td>Shift+drag</td><td>select every line in a box</td></tr>
  <tr><td><kbd>1</kbd> <kbd>3</kbd> <kbd>0</kbd></td><td>correct / street side with no printed line / put back as it was</td></tr>
+ <tr><td><kbd>4</kbd></td><td><b>edge of the map.</b> Marks the selected lines as the place where the plate is cut off: the map carries on past here on another sheet, so the line is not a street side or a block side. It closes a block that the edge cuts through (the block is kept as cut, for joining the plates), but nothing is taught as a printed line along it and no street is found beside it. Use it on the sheet edge where it runs through blocks and streets (the south edge of 51); a trimmed sheet edge that is a real street side stays as it is. <kbd>0</kbd> takes it off</td></tr>
  <tr><td><kbd>D</kbd></td><td><b>bridge or viaduct deck.</b> Marks the selected lines as the edges of a deck: a street or track on a level above the ground. A deck line never closes a block or cuts a street, so draw the streets and blocks under a deck as the ground is, carrying on under it. <kbd>D</kbd> again takes the mark off; <kbd>0</kbd> also takes it off</td></tr>
  <tr><td>Drag an end</td><td>move that end of the selected line</td></tr>
  <tr><td>Drag the line</td><td>move the whole selected line</td></tr>
@@ -154,6 +156,7 @@ function paint() {
     if (l.added || moved(l)) { c = '#ff40ff'; w = 2.6; }
     if (l.verdict === 'ok') { c = l.added || moved(l) ? '#ff40ff' : '#39ff14'; w = 3; }
     if (l.verdict === 'none') { c = '#2a6cff'; w = 3; cx.setLineDash([10, 5]); }
+    if (l.verdict === 'mapedge') { c = '#111'; w = 2.6; cx.setLineDash([]); if (!s_) { cx.strokeStyle = '#fff'; cx.lineWidth = w + 3; cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.stroke(); } cx.setLineDash([14, 5, 3, 5]); }   // the edge of the map: black dash-dot on white (11 December 2026)
     if (l.verdict === 'wrong') { c = '#ff2020'; w = 3; cx.setLineDash([4, 4]); }
     else if (l.deck) { c = '#c77dff'; w = 3; cx.setLineDash([]); if (!s_) { cx.strokeStyle = '#000'; cx.lineWidth = w + 3; cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.stroke(); } }   // a deck edge: violet on a dark casing
     if (s_) { cx.strokeStyle = '#fff'; cx.lineWidth = w + 4; cx.beginPath(); cx.moveTo(...a); cx.lineTo(...b); cx.stroke(); }
@@ -168,15 +171,15 @@ function paint() {
   info();
 }
 function info() {
-  const c = {ok: 0, wrong: 0, none: 0}; let mv = 0, ad = 0, dk = 0; for (const l of lines) { if (l.verdict) c[l.verdict]++; if (moved(l)) mv++; if (l.added) ad++; if (l.deck && l.verdict !== 'wrong') dk++; }
-  let h = `<b>Plate ${P.plate}</b> &nbsp; ${lines.length} lines &nbsp; you: ${c.ok} correct, ${c.wrong} deleted, ${c.none} no printed line, ${mv} moved, ${ad} drawn${dk ? `, ${dk} deck edge${dk === 1 ? '' : 's'}` : ''}`;
+  const c = {ok: 0, wrong: 0, none: 0, mapedge: 0}; let mv = 0, ad = 0, dk = 0; for (const l of lines) { if (l.verdict) c[l.verdict]++; if (moved(l)) mv++; if (l.added) ad++; if (l.deck && l.verdict !== 'wrong') dk++; }
+  let h = `<b>Plate ${P.plate}</b> &nbsp; ${lines.length} lines &nbsp; you: ${c.ok} correct, ${c.wrong} deleted, ${c.none} no printed line, ${mv} moved, ${ad} drawn${dk ? `, ${dk} deck edge${dk === 1 ? '' : 's'}` : ''}${c.mapedge ? `, ${c.mapedge} map edge${c.mapedge === 1 ? '' : 's'}` : ''}`;
   if (mode === 'new') h += '<br><b style="color:#ff40ff">Drawing:</b> click the two ends of a line. Esc to stop.';
   const rl = {railroad: [0, 0], streetcar: [0, 0]}; for (const r of rails) { rl[r.kind][0]++; rl[r.kind][1] += tlen(r.pts); }
   if (rails.length) h += `<br>Rail tracks: ${rl.railroad[0]} railroad track${rl.railroad[0] === 1 ? '' : 's'} (${Math.round(rl.railroad[1]).toLocaleString()} px), ${rl.streetcar[0]} streetcar (${Math.round(rl.streetcar[1]).toLocaleString()} px)`;
   if (mode === 'rail') h += `<br><b style="color:#ffe600">Drawing a ${railKind} track:</b> click along it. Double-click or Enter ends the track, Backspace takes back a point, Esc stops.`;
   { const nr = rails.filter(r => r.src === 'rule').length; if (nr) h += `<br><b style="color:#ff8c00">${nr} track${nr === 1 ? '' : 's'} found by the rules, not checked.</b> Click one, then <b>K</b> keeps it, <b>Del</b> removes it, or drag its points to fix it.`; }
   if (rsel) h += `<br>Selected: ${rsel.src === 'rule' ? 'a' : 'your'} ${rsel.kind} track${rsel.src === 'rule' ? ' found by the rules (not checked)' : ''} · ${rsel.pts.length} points · ${Math.round(tlen(rsel.pts))} px`;
-  if (sel.size === 1) { const l = [...sel][0]; const L = Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]); h += `<br>Selected: ${l.name || (l.src === 'parcel' ? "today's block side" : l.src === 'sheet' ? 'sheet edge' : l.added ? 'your line' : 'read line')}${l.deck ? ' · <b style="color:#c77dff">deck edge</b>' : ''} · ${Math.round(L)} px · (${Math.round(l.a[0])}, ${Math.round(l.a[1])}) to (${Math.round(l.b[0])}, ${Math.round(l.b[1])})`; }
+  if (sel.size === 1) { const l = [...sel][0]; const L = Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]); h += `<br>Selected: ${l.name || (l.src === 'parcel' ? "today's block side" : l.src === 'sheet' ? 'sheet edge' : l.added ? 'your line' : 'read line')}${l.deck ? ' · <b style="color:#c77dff">deck edge</b>' : ''}${l.verdict === 'mapedge' ? ' · <b>edge of the map</b>' : ''} · ${Math.round(L)} px · (${Math.round(l.a[0])}, ${Math.round(l.a[1])}) to (${Math.round(l.b[0])}, ${Math.round(l.b[1])})`; }
   else if (sel.size > 1) h += `<br>${sel.size} lines selected`;
   if (msg) h += `<br><span style="color:#ffe600">${msg}</span>`;
   $('info').innerHTML = h;
@@ -362,9 +365,9 @@ cv.addEventListener('dblclick', e => {
 addEventListener('hashchange', () => { const n = location.hash.slice(1); if (P && n && n !== P.plate) { $('plate').value = n; load(n); } });
 cv.addEventListener('wheel', e => { e.preventDefault(); const w = toW(e.offsetX, e.offsetY), f = Math.exp(-e.deltaY * 0.0015); view.k = Math.max(0.03, Math.min(8, view.k * f)); view.x = w[0] - e.offsetX / view.k; view.y = w[1] - e.offsetY / view.k; draw(); }, {passive: false});
 
-function mark(v) { if (!sel.size) return; snap(); for (const l of sel) { l.verdict = v; if (v === null) l.deck = false; if (v === null && !l.added) { l.a = l.a0.slice(); l.b = l.b0.slice(); } } save(); draw(); }
+function mark(v) { if (!sel.size) return; snap(); for (const l of sel) { l.verdict = v; if (v === null || v === 'mapedge') l.deck = false; if (v === null && !l.added) { l.a = l.a0.slice(); l.b = l.b0.slice(); } } save(); draw(); }
 function deck() {   // Ben, 10 December 2026: bridges and viaducts are neither block nor street. D marks (or unmarks) the edges of a deck
-  const S = [...sel].filter(l => l.verdict !== 'wrong'); if (!S.length) { msg = 'Select the edge lines of a bridge or viaduct first.'; draw(); return; }
+  const S = [...sel].filter(l => l.verdict !== 'wrong' && l.verdict !== 'mapedge'); if (!S.length) { msg = 'Select the edge lines of a bridge or viaduct first.'; draw(); return; }
   snap(); const on = !S.every(l => l.deck); for (const l of S) l.deck = on;
   msg = on ? `${S.length} line${S.length === 1 ? '' : 's'} marked as a deck edge: never a block or street side.` : `Deck mark taken off ${S.length} line${S.length === 1 ? '' : 's'}.`; save(); draw(); }
 function del() { if (rsel) { snap('rail'); rails.splice(rails.indexOf(rsel), 1); rsel = null; saveRail(); draw(); return; } if (!sel.size) return; snap(); for (const l of sel) { if (l.added) lines.splice(lines.indexOf(l), 1); else l.verdict = 'wrong'; } sel.clear(); save(); draw(); }
@@ -380,13 +383,13 @@ addEventListener('keydown', e => {
   else if (mode === 'rail' && k === 'backspace') { if (rdraft) { rdraft.pts.pop(); if (!rdraft.pts.length) rdraft = null; draw(); } e.preventDefault(); }
   else if (k === 'k') keepRail();
   else if (k === 'r') railMode('railroad'); else if (k === 's') railMode('streetcar');
-  else if (k === '1' || k === 'g') mark('ok'); else if (k === '2' || k === 'x') del(); else if (k === '3' || k === 'p') mark('none'); else if (k === '0' || k === 'u') mark(null);
+  else if (k === '1' || k === 'g') mark('ok'); else if (k === '2' || k === 'x') del(); else if (k === '3' || k === 'p') mark('none'); else if (k === '4') mark('mapedge'); else if (k === '0' || k === 'u') mark(null);
   else if (k === 'c') corners(); else if (k === 'j') join(); else if (k === 'b') toggleBins(); else if (k === 'd') deck();
   else if (k === 'n') setMode(mode === 'new' ? 'select' : 'new'); else if (k === 'escape') { setMode('select'); sel.clear(); rsel = null; draw(); }
   else if (k === 'delete' || k === 'backspace') del();
   else if (k === 'arrowleft') { nudge(-st, 0); e.preventDefault(); } else if (k === 'arrowright') { nudge(st, 0); e.preventDefault(); } else if (k === 'arrowup') { nudge(0, -st); e.preventDefault(); } else if (k === 'arrowdown') { nudge(0, st); e.preventDefault(); }
 });
-$('bOk').onclick = () => mark('ok'); $('bNone').onclick = () => mark('none'); $('bClear').onclick = () => mark(null); $('bDeck').onclick = deck;
+$('bOk').onclick = () => mark('ok'); $('bNone').onclick = () => mark('none'); $('bEdge').onclick = () => mark('mapedge'); $('bClear').onclick = () => mark(null); $('bDeck').onclick = deck;
 $('bNew').onclick = () => setMode(mode === 'new' ? 'select' : 'new'); $('bDel').onclick = del; $('bBins').onclick = toggleBins; $('bCorner').onclick = corners; $('bJoin').onclick = join; $('bUndo').onclick = doUndo;
 $('bRail').onclick = () => railMode('railroad'); $('bCar').onclick = () => railMode('streetcar');
 $('bHelp').onclick = () => { const h = $('help'); h.style.display = h.style.display === 'none' ? '' : 'none'; };

@@ -435,13 +435,13 @@ def main():
     truth = np.zeros((h, w), np.uint8); closed = np.zeros((h, w), np.uint8)
     if SRC == 'map':
         SM = json.load(open(smf, encoding='utf8')); used['street map'] = smf
-        for l in SM['lines'] + SM.get('decks', []): cv2.line(truth, tuple(np.round(np.array(l['a']) - off).astype(int).tolist()), tuple(np.round(np.array(l['b']) - off).astype(int).tolist()), 1, 13)
+        for l in [l for l in SM['lines'] if l['kind'] != 'map_edge'] + SM.get('decks', []): cv2.line(truth, tuple(np.round(np.array(l['a']) - off).astype(int).tolist()), tuple(np.round(np.array(l['b']) - off).astype(int).tolist()), 1, 13)
         for bl in SM['blocks']: cv2.fillPoly(closed, [np.round(np.array(bl['ring']) - off).astype(np.int32)], 1)
     elif SRC == 'nets':   # the networks' block step: the lines as the editor shows them (with Ben's edits), its blocks less their street holes
         import street_map  # noqa: E402   (editor_lines: the one function street_map.py uses too)
         bf_ = f'picks22_guided/22-{N}/edges_ben.json'; benl = json.load(open(bf_, encoding='utf8')) if os.path.exists(bf_) and not opt('--edges') else None   # his edits are keyed to N_edges.json's lines
         SL, _ = street_map.editor_lines(N, W, H, json.load(open(ef, encoding='utf8')), benl, deck=True); used.update(lines=ef, **({'Ben edits': bf_} if benl else {}), blocks=of, **{'outline step': od + f'{N}_outlines.json'})
-        for l in SL: cv2.line(truth, tuple(np.round(np.array(l['a']) - off).astype(int).tolist()), tuple(np.round(np.array(l['b']) - off).astype(int).tolist()), 1, 13)
+        for l in [l for l in SL if l['kind'] != 'map_edge']: cv2.line(truth, tuple(np.round(np.array(l['a']) - off).astype(int).tolist()), tuple(np.round(np.array(l['b']) - off).astype(int).tolist()), 1, 13)
         closed = block_ground(json.load(open(of, encoding='utf8')), h, w, off)
     lf = f'unet_data/{N}_label.png'   # the old street / block label; a plate that was never placed has none, and all its ground is then 'not known'
     old = cv2.resize(cv2.imread(lf, 0), (W, H), interpolation=cv2.INTER_NEAREST)[y0:y1, x0:x1] if os.path.exists(lf) and SRC != 'nets' and not nomap else np.full((h, w), 255, np.uint8)

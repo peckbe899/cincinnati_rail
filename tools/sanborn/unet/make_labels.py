@@ -296,7 +296,7 @@ if os.path.exists(_bf):
         if s_.get('deck') and v_ != 'wrong':   # Ben, 10 December 2026: the edge of a bridge or viaduct deck is neither block nor street side: not verified, not taught
             VER = [e_ for e_ in VER if not _same(e_[0], e_[1], *old) and not _same(e_[0], e_[1], *new)]
             strip(bblank, np.array(old[0], float) / K, np.array(old[1], float) / K, UNSURE); strip(bblank, new[0] / K, new[1] / K, UNSURE); continue
-        if v_ in ('wrong', 'none') or s_.get('moved'): VER = [e_ for e_ in VER if not _same(e_[0], e_[1], *old)]
+        if v_ in ('wrong', 'none', 'mapedge') or s_.get('moved'): VER = [e_ for e_ in VER if not _same(e_[0], e_[1], *old)]   # mapedge: the edge of the map (11 December 2026), not a printed line
         if (v_ == 'wrong' or s_.get('moved')) and not s_.get('added'): strip(bblank, np.array(old[0], float) / K, np.array(old[1], float) / K, UNSURE)
         if v_ == 'ok':
             if not any(_same(e_[0], e_[1], *new) for e_ in VER): VER.append(new)

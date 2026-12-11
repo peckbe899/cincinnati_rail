@@ -26,6 +26,11 @@ Ben, 10 December 2026, on the bridges of plate 51 and the Ludlow viaduct of 44: 
 part of the blocks and it isn't a part of the streets either". Key D marks a line as the edge of a deck (a street or
 track on a level above the ground); it is saved in edges_ben.json as "deck": true on that line. street_map.editor_lines
 leaves deck lines out of the street sides (so they never close a block or cut a street) unless asked for them.
+
+Ben, 11 December 2026, on the south edge of 51, which the plate cuts off: "we need another category of the lines to mark
+the edge of the plate, which does not correspond to the edge of a road or block". Key 4 marks a line as the edge of the
+map: saved as "verdict": "mapedge". street_map.editor_lines gives it kind map_edge: it closes a cut-off block but is no
+printed line and no street side.
 """
 import json, os, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

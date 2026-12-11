@@ -302,19 +302,19 @@ def street_map(N, W, H):
     ls = [LineString([l['a'], l['b']]) for l in L]; paper = unary_union([LineString([s['a'], s['b']]) for s in SH])
     P = sorted(polygonize_full(unary_union([ext(l) for l in L]))[0].geoms, key=lambda p: (round(p.centroid.y / 400), p.centroid.x))
     P = [p for p in P if p.area >= SM_MIN_FACE]
-    blocks = []
+    blocks = []; CUT = SM.cut_faces(P, L, SM_TOL)   # a block the edge of the map cuts off (11 December 2026)
     for i, p in enumerate(P):
         (cx, cy), (w, h), _ = cv2.minAreaRect(np.array(p.exterior.coords, np.float32))
-        blocks.append(dict(id=i + 1, area_px=round(p.area), narrow_px=round(min(w, h)), ring=[[round(x, 1), round(y, 1)] for x, y in p.exterior.coords[:-1]]))
+        blocks.append(dict(id=i + 1, area_px=round(p.area), narrow_px=round(min(w, h)), ring=[[round(x, 1), round(y, 1)] for x, y in p.exterior.coords[:-1]], **({'cut': True} if CUT[i] else {})))
     ends = []
     for i, l in enumerate(L):
         for p in (l['a'], l['b']):
             g = min(o.distance(Point(p)) for j, o in enumerate(ls) if j != i)
             if g > SM_TOL: dd = paper.distance(Point(p)); ends.append(dict(at=[round(p[0], 1), round(p[1], 1)], gap_px=round(g, 1), where='sheet_edge' if dd <= 60.0 else 'inside', paper_edge_px=round(dd)))
-    kinds = {k: [sum(1 for l in L if l['kind'] == k), round(sum(ls[i].length for i, l in enumerate(L) if l['kind'] == k))] for k in ('printed', 'drawn', 'sheet_edge', 'no_printed_line')}
+    kinds = {k: [sum(1 for l in L if l['kind'] == k), round(sum(ls[i].length for i, l in enumerate(L) if l['kind'] == k))] for k in ('printed', 'drawn', 'sheet_edge', 'no_printed_line', 'map_edge')}
     sm = dict(plate=N, size=[W, H], source=f'picks22_guided/22-{N}/edges_ben.json', source_saved_at=B.get('saved_at'), tolerance_px=SM_TOL, sheet_edge_px=60.0,
               note="Ben's ground truth street sides. Open ends are meant: a street that carries on to another sheet, or stops at the creek, canal or railway, is left open.",
-              counts=dict(lines=len(L), length_px=round(sum(l.length for l in ls)), by_kind=kinds, blocks=len(blocks), open_ends=len(ends), open_at_sheet_edge=sum(e['where'] == 'sheet_edge' for e in ends), open_inside=sum(e['where'] == 'inside' for e in ends)),
+              counts=dict(lines=len(L), length_px=round(sum(l.length for l in ls)), by_kind=kinds, blocks=len(blocks), blocks_cut=sum(CUT), open_ends=len(ends), open_at_sheet_edge=sum(e['where'] == 'sheet_edge' for e in ends), open_inside=sum(e['where'] == 'inside' for e in ends)),
               lines=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind=l['kind'], name=l['name']) for l in L], blocks=blocks, open_ends=ends,
               decks=[dict(a=[round(v, 1) for v in l['a']], b=[round(v, 1) for v in l['b']], kind='deck', name=l['name']) for l in D])
     return sm, P, B
@@ -325,6 +325,7 @@ def street_rays(L, blk, stop, alpha_h, ftpi, sid=None):
     h, w = blk.shape; pxft = 300.0 / ftpi / K; WMAX = int(round(WMAX_FT * pxft)); WPAIR = WPAIR_FT * pxft; BAND = int(round(BAND_FT * pxft))
     offs = np.arange(2, WMAX + 1); street = np.zeros((h, w), np.uint8); n = dict(samples=0, block_one_side=0, paired=0, undecided=0, closed=0, banded=0)
     for l in L:
+        if l['kind'] == 'map_edge': continue   # the edge of the map is no street side: no street is looked for beside it (rays from other lines still stop at it)
         a, b = np.array(l['a'], float) / K, np.array(l['b'], float) / K; Lh = np.hypot(*(b - a))
         if Lh < 4: continue
         dv = (b - a) / Lh; nv = np.array([-dv[1], dv[0]]); pts = a + np.outer(np.arange(1.0, Lh - 1.0, 1.0), dv); m = len(pts); n['samples'] += m
@@ -369,13 +370,14 @@ def map_labels(N, verbose=True, val_x=None):
     blk[narrow > 0] = 0
     L = sm['lines']; stop = raster([(l['a'], l['b']) for l in L], (h, w), 1.0 / K, 3) | narrow
     sid = np.zeros((h, w), np.int32)
-    for i, l in enumerate(L): cv2.line(sid, tuple(np.round(np.array(l['a']) / K).astype(int)), tuple(np.round(np.array(l['b']) / K).astype(int)), i + 1, 3)
+    for i, l in enumerate(L):
+        if l['kind'] != 'map_edge': cv2.line(sid, tuple(np.round(np.array(l['a']) / K).astype(int)), tuple(np.round(np.array(l['b']) / K).astype(int)), i + 1, 3)   # the map edge is never the far side of a street
     street, rc = street_rays(L, blk, stop, ah, ftpi, sid)
     lab = np.full((h, w), 255, np.uint8); lab[street & (blk == 0) & (narrow == 0)] = 0; lab[blk > 0] = 1
     lab[edge_band(lab)] = 255; lab[~ah] = 255
     dk = [(l['a'], l['b']) for l in sm.get('decks', [])]   # bridge and viaduct deck edges: neither block nor street. Not taught along them, in area or lines
     if dk: lab[cv2.dilate(raster(dk, (h, w), 1.0 / K, 1), np.ones((2 * ((LINE + GAP) // K) + 3,) * 2, np.uint8)) > 0] = 255
-    pos = [(l['a'], l['b']) for l in L if l['kind'] in ('printed', 'drawn')]; blank_l = [(l['a'], l['b']) for l in L if l['kind'] in ('sheet_edge', 'no_printed_line')] + dk
+    pos = [(l['a'], l['b']) for l in L if l['kind'] in ('printed', 'drawn')]; blank_l = [(l['a'], l['b']) for l in L if l['kind'] in ('sheet_edge', 'no_printed_line', 'map_edge')] + dk
     blank = cv2.dilate(raster(blank_l, (H, W), 1.0, LINE), np.ones((2 * (LINE + GAP) + 1,) * 2, np.uint8)) > 0
     wrong = [(s['a'], s['b']) for s in B['lines'] if s.get('verdict') == 'wrong']
     taught = cv2.resize(lab, (W, H), interpolation=cv2.INTER_NEAREST) != 255
@@ -400,7 +402,7 @@ def make_map(N, out, val_x=None):
     cv2.imwrite(d + 'img.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 92]); F['img.jpg'] = dict(made=f'cufp/22-{N}.jpg at half size (INTER_AREA), JPEG 92, as make_labels.py')
     save_png(d + 'label.png', lab); F['label.png'] = dict(made='Ben\'s closed blocks 1; street by rays from his lines (street_rays); 255 elsewhere')
     save_png(d + 'edge.png', edge); F['edge.png'] = dict(made='his printed and drawn lines, 1 px at half size')
-    save_png(d + 'lines.png', t); F['lines.png'] = dict(made='his printed and drawn lines positive (LINE 3, GAP 4 margin 255); sheet-edge, no-printed-line and deck-edge sides 255; negatives on taught ground and along his wrong lines')
+    save_png(d + 'lines.png', t); F['lines.png'] = dict(made='his printed and drawn lines positive (LINE 3, GAP 4 margin 255); sheet-edge, no-printed-line, map-edge and deck-edge sides 255; negatives on taught ground and along his wrong lines')
     save_png(d + 'valmask.png', val); F['valmask.png'] = dict(made=f'1 = validation: x >= {counts["val_x_half"]} half px' + (' (int(0.75 * width): the right-hand quarter of the image)' if val_x is None else ' (--val-x)'), val_x_half=counts['val_x_half'])
     F['area_in.png'] = copy(U + f'{N}_pred_{AREA_IN}.png', d + 'area_in.png'); F['area_in.png']['note'] = f'out of sample: {AREA_IN} was not trained on {N} (the batch\'s own map)'
     json.dump(sm, open(d + 'streetmap.json', 'w', encoding='utf8', newline='\n'), separators=(',', ':')); F['streetmap.json'] = dict(made='street_map.editor_lines + street_map.py\'s closing, from his edits')
