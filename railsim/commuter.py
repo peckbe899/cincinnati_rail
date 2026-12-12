@@ -72,7 +72,12 @@ DEFAULTS = {
 PRESETS = {
     "commuter": {},
     "intercity": {  # US higher-speed intercity (110 mph class, qualified equipment, cab signals)
+        # 6 in of cant is passenger-only track. These corridors mostly run on freight railroads'
+        # track, where cant stops at 5 in (app.FREIGHT_MAX_CANT): `shared_with_freight: false` in a
+        # line config gives the 6 in back for a dedicated line, `freight_max_cant_in: 4` the
+        # freight railroads' preferred figure.
         "geometry": {"line_speed_mph": 110, "max_cant_in": 6.0, "design_cant_deficiency_in": 4.0,
+                     "shared_with_freight": True,
                      "min_spiral_m": 60.0, "min_radius_m": 150.0, "corner_offset_tol_m": 80.0},
         "speed": {"cant_deficiency_in": 5.0, "min_zone_m": 600.0},
         "profile": {"max_grade": 0.02, "vertical_curve_m": 300.0},

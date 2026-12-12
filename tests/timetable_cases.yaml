@@ -1,0 +1,69 @@
+# Published-timetable checks, read by tests/test_timetables.py.
+#
+# One entry per direction of a real service whose public timetable the model is held against. A case needs a real
+# alignment in the repo (a KMZ and a config that runs it) and a published end-to-end time with its source.
+#
+#   id             unique name of the case
+#   service_class  metro, commuter, intercity or hsr: the kind of service the case stands for. For the commuter
+#                  program it must equal the config's preset (no preset key means commuter).
+#   program        metro or commuter (the commuter program also runs the intercity and hsr presets)
+#   config         the line config, relative to the repo root
+#   direction      the direction's name as the summary prints it ("A -> B")
+#   compare        the model figure held against the timetable: trip_time_min (running plus dwell),
+#                  scheduled_time_min (with the config's padding) or running_time_min
+#   published_min  the published time in minutes
+#   tolerance_pct  how far the model may sit from the published time, in percent of it
+#   source         the timetable the figure comes from, with its season or date
+#   source_read    how the figure got here: read at the source and when, or copied from where
+#   stations       optional: {station name: published minutes from the start}, each held to station_tolerance_pct
+#                  (default: tolerance_pct) against the same kind of figure
+#
+# A service class with no case shows as a skipped test that says so. Today that is intercity and hsr: every config
+# under configs/train uses the hsr preset on an invented line (or on the Needham demo alignment) and no config
+# uses the intercity preset, so there is no public timetable to hold them against. To cover a class, add one real
+# line of that kind (its KMZ, a config with real stock, speeds and stops) and its timetable entry here.
+
+cases:
+  - id: mbta_orange_southbound
+    service_class: metro
+    program: metro
+    config: configs/metro/mbta_orange.yaml
+    direction: "Oak Grove -> Forest Hills"
+    compare: trip_time_min
+    published_min: 35.0
+    tolerance_pct: 5.0
+    source: MBTA GTFS, weekday midday, Oak Grove to Forest Hills
+    source_read: copied from tests/baseline/calibration.json (captured 6 November 2026); not re-read at the MBTA
+
+  - id: mbta_orange_northbound
+    service_class: metro
+    program: metro
+    config: configs/metro/mbta_orange.yaml
+    direction: "Forest Hills -> Oak Grove"
+    compare: trip_time_min
+    published_min: 35.0
+    tolerance_pct: 5.0
+    source: MBTA GTFS, weekday midday, Oak Grove to Forest Hills
+    source_read: copied from tests/baseline/calibration.json (captured 6 November 2026); not re-read at the MBTA
+
+  - id: mbta_needham_outbound
+    service_class: commuter
+    program: commuter
+    config: configs/commuter/mbta_needham.yaml
+    direction: "South Station -> Needham Heights"
+    compare: scheduled_time_min
+    published_min: 40.0
+    tolerance_pct: 5.0
+    source: MBTA published weekend timetable, South Station to Needham Heights
+    source_read: copied from tests/baseline/calibration.json (captured 6 November 2026); not re-read at the MBTA
+
+  - id: mbta_needham_inbound
+    service_class: commuter
+    program: commuter
+    config: configs/commuter/mbta_needham.yaml
+    direction: "Needham Heights -> South Station"
+    compare: scheduled_time_min
+    published_min: 40.0
+    tolerance_pct: 5.0
+    source: MBTA published weekend timetable, South Station to Needham Heights
+    source_read: copied from tests/baseline/calibration.json (captured 6 November 2026); not re-read at the MBTA

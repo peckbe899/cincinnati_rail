@@ -16,12 +16,12 @@ from __future__ import annotations
 import copy
 import math
 import random
-from dataclasses import replace
+from dataclasses import fields, replace
 from typing import Callable, Dict, List
 
 import numpy as np
 
-from .dynamics import Driver
+from .dynamics import Driver, EtcsCurves
 from .geo import KMH, MPH
 
 # ---------------------------------------------------------------------------------------
@@ -46,6 +46,10 @@ SIGNALLING = {
     # ETCS Level 2: braking starts at the indication/permitted curve, ~4 s driver
     # reaction + 2 s warning ahead of the supervised curve
     "etcs2": {"speed_margin_kmh": 3.0, "brake_anticipation_s": 6.0},
+    # ETCS Level 2 with the braking curves themselves in place of the fixed 6 s: braking starts
+    # where the permitted-speed curve, built back from the emergency brake curve, asks for it
+    # (dynamics.EtcsCurves; an `etcs:` mapping under `driver:` changes its values)
+    "etcs2_curves": {"speed_margin_kmh": 3.0, "brake_anticipation_s": 0.0, "etcs": True},
     # LZB: constant-deceleration supervision curves for passenger trains (<= 5 per mille)
     "lzb": {"brake_curve_kmh_ms2": [[0, 0.57], [160, 0.57], [161, 0.51], [250, 0.51],
                                     [251, 0.45], [350, 0.45]],
@@ -71,6 +75,21 @@ def turnout_speed(spec) -> float:
     raise ValueError(f"unknown turnout '{spec}'")
 
 
+def etcs_from(spec) -> EtcsCurves:
+    """`etcs: true` (the defaults) or a mapping of EtcsCurves fields, e.g.
+    {t_be: 3.5, speed_error: 0.0298, k_safe: 0.66, follow: indication, stops: false}."""
+    if spec is True:
+        return EtcsCurves()
+    names = {f.name for f in fields(EtcsCurves)}
+    bad = sorted(set(spec) - names)
+    if bad:
+        raise ValueError("unknown etcs setting(s): " + ", ".join(bad))
+    e = EtcsCurves(**spec)
+    if e.follow not in ("permitted", "indication"):
+        raise ValueError("etcs follow must be 'permitted' or 'indication'")
+    return e
+
+
 def apply_driver_config(driver: Driver, cfg: dict) -> Driver:
     """Overlay the signalling preset and explicit driver-profile keys on a program's driver."""
     sig = (cfg.get("signalling") or {}).get("system", "none")
@@ -92,6 +111,10 @@ def apply_driver_config(driver: Driver, cfg: dict) -> Driver:
         kw["coast_window_s"] = float(d["coast_window_s"])
     if "brake_curve_kmh_ms2" in d:
         kw["brake_curve"] = [(float(a) * KMH, float(b)) for a, b in d["brake_curve_kmh_ms2"]]
+    if "downgrade_brake_cap" in d:
+        kw["downgrade_brake_cap"] = bool(d["downgrade_brake_cap"])
+    if d.get("etcs"):
+        kw["etcs"] = etcs_from(d["etcs"])
     dcfg = cfg.get("driver", {}) or {}
     # an ATO margin is the signalling system's unless `ato_margin_*` is given explicitly
     # (a program's default `speed_margin_*` is for human drivers)

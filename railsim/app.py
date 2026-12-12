@@ -41,6 +41,11 @@ class ProgramSpec:
 
 _UNIT_SUFFIXES = ("_mph", "_kmh", "_ms", "_in", "_mm", "_ft", "_m")
 
+# Most cant on track shared with freight (`geometry: {shared_with_freight: true}`). FRA report
+# DOT/FRA/ORD-19/42 (Dick and Ruppert, 2019) finds the US freight railways all allow up to 5 in, with
+# BNSF and UP calling 4 in desirable, and Amtrak advising against more than 4 in where freight runs.
+FREIGHT_MAX_CANT = 5.0 * INCH
+
 
 def _unit_base(k: str):
     for suf in _UNIT_SUFFIXES:
@@ -70,9 +75,14 @@ def deep_merge(base: dict, over: dict) -> dict:
 
 def curve_design_from(cfg: dict, train: Train) -> CurveDesign:
     g = cfg["geometry"]
+    max_cant = length_of(g, "max_cant")
+    if g.get("shared_with_freight"):
+        # track shared with freight trains carries less cant than passenger-only track: slow, heavy
+        # trains would otherwise lean on the low rail. `freight_max_cant_in` / `_mm` sets the cap.
+        max_cant = min(max_cant, length_of(g, "freight_max_cant", FREIGHT_MAX_CANT))
     return CurveDesign(
         line_speed=speed_of(g, "line_speed"),
-        max_cant=length_of(g, "max_cant"),
+        max_cant=max_cant,
         max_cant_deficiency=length_of(g, "design_cant_deficiency"),
         min_spiral=float(g.get("min_spiral_m", 20.0)),
         min_reverse_tangent=float(g.get("min_reverse_tangent_m", 30.0)),
@@ -114,6 +124,9 @@ def speed_policy_from(cfg: dict, train: Train) -> SpeedPolicy:
 
 def profile_design_from(cfg: dict) -> ProfileDesign:
     p = cfg["profile"]
+    # vertical curves sized by speed (`vertical_radius_factor`, off unless given): the design speed is
+    # the line speed unless `vertical_design_speed_kmh` / `_mph` says otherwise
+    v_design = speed_of(p, "vertical_design_speed") or speed_of(cfg.get("geometry", {}) or {}, "line_speed") or 0.0
     return ProfileDesign(
         max_grade=float(p.get("max_grade", 0.03)),
         platform_grade=float(p.get("platform_grade", 0.005)),
@@ -121,6 +134,9 @@ def profile_design_from(cfg: dict) -> ProfileDesign:
         below_ground_weight=float(p.get("below_ground_weight", 4.0)),
         allow_tunnels=bool(p.get("allow_tunnels", False)),
         viaduct_height=float(p.get("viaduct_height_m", 6.0)),
+        vertical_radius_factor=float(p.get("vertical_radius_factor", 0.0) or 0.0),
+        design_speed_kmh=v_design / KMH,
+        min_vertical_radius=float(p.get("min_vertical_radius_m", 0.0) or 0.0),
     )
 
 
@@ -330,6 +346,9 @@ def main(spec: ProgramSpec, argv=None):
         raise SystemExit(f"unknown train '{key}'. Use --list-trains.")
     train = lib[key].with_load(args.load if args.load is not None else float(cfg.get("load_factor", 0.5)),
                                args.rail or cfg.get("rail_condition", "dry"))
+    headwind = speed_of(cfg, "headwind", 0.0)  # headwind_kmh / headwind_mph: allowance in the air resistance
+    if headwind:
+        train = replace(train, headwind=headwind)
 
     print(f"== {spec.name.upper()} | {cfg.get('name', cfg_path.stem)} | {train.name} "
           f"(load {train.load_factor:.0%}, {train.mass / 1000:.0f} t, {train.rail_condition} rail)"

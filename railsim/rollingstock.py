@@ -18,12 +18,15 @@ YAML fields (SI unless suffixed; suffixed forms are converted on load):
     max_accel                commanded acceleration limit, m/s^2 (load-weighed)
     service_brake            normal braking rate used in timetable driving, m/s^2
     max_service_brake        full service brake capability, m/s^2
-    emergency_brake          m/s^2 (reporting only)
+    emergency_brake          m/s^2 at low speed (reporting; the ETCS braking curves are built from it,
+                             so give the real figure when `etcs` is used: the default, 1.3 x
+                             service_brake, is a placeholder)
     brake_delay_s            pure delay before brake effort builds (air brakes), s
     jerk                     m/s^3 comfort jerk limit
     max_speed_kmh / max_speed_mph
     davis: {A_kn, B_kn_per_kmh, C_kn_per_kmh2}  or {A_n, B_n_per_ms, C_n_per_ms2}
     tunnel_factor            multiplier on the C term inside tunnels
+    cross_section_m2         train cross-section, for tunnel drag by bore (line config `tunnels:`)
     cant_deficiency_in / _mm permitted unbalanced superelevation for this stock
     min_curve_radius_m       route availability: tighter curves are not allowed for this stock
     te_curve_kmh_kn          tabulated tractive effort [[km/h, kN], ...] (replaces max_te/power)
@@ -88,6 +91,7 @@ class Train:
     source_notes: str = ""
     min_curve_radius: float = 0.0  # m; tighter curves are a route-availability ban (e.g. long cars)
     rail_condition: str = "dry"  # dry | wet | leaf: scales usable adhesion (set per run)
+    headwind: float = 0.0  # m/s; headwind allowance added to the speed in the air term (set per run)
     te_curve: Optional[tuple] = None  # (v m/s array, F N array) tabulated tractive effort
     brake_curve: Optional[tuple] = None  # (v m/s array, b m/s^2 array) service braking by speed
     power_ramp_s: float = 0.0  # diesel: time from idle to full power after starting
@@ -96,6 +100,8 @@ class Train:
     tilt_cant_deficiency: float = 0.0  # m extra Eu with active tilt
     tilt_max_speed: float = 0.0  # m/s tilt cut-off
     load_factor: float = 1.0  # fraction of mass_load carried in this run
+    cross_section: Optional[float] = None  # m^2, for the tunnel blockage ratio (None: a default is used)
+    emergency_brake_stated: bool = True  # False: emergency_brake is the loader's 1.3 x service placeholder
     extra: Dict = field(default_factory=dict)
 
     # ------------------------------------------------------------------ derived
@@ -137,13 +143,19 @@ class Train:
                 f = min(f, p / self.natural_speed * (self.natural_speed / v) ** 2)
         return f
 
-    def resistance(self, v: float, tunnel: bool = False) -> float:
-        c = self.davis_C * (self.tunnel_factor if tunnel else 1.0)
+    def resistance(self, v: float, tunnel: bool = False, factor: Optional[float] = None) -> float:
+        """Running resistance (N). `factor`, when given, is the multiplier on the air (C) term in
+        place of the on/off `tunnel_factor` (tunnel drag by bore: dynamics.tunnel_factor)."""
+        if factor is not None:
+            c = self.davis_C * factor
+        else:
+            c = self.davis_C * (self.tunnel_factor if tunnel else 1.0)
         a = self.davis_A
         if v < 1.0:
             # roller-bearing breakaway: ~2.5 N/kN at standstill fading out by ~1 m/s (Hay)
             a = max(a, (1.0 - v) * 2.5e-3 * self.mass * G + v * a)
-        return a + self.davis_B * v + c * v * v
+        va = v + self.headwind  # the air term sees the speed through the air
+        return a + self.davis_B * v + c * va * va
 
     def with_load(self, load_factor: float, rail_condition: str = "dry") -> "Train":
         from dataclasses import replace
@@ -239,6 +251,8 @@ def train_from_dict(key: str, d: dict) -> Train:
         brake_adhesion=float(_get(d, "brake_adhesion", default=0.20)),
         tilt_cant_deficiency=float(_get(d, "tilt_cant_deficiency_mm", default=0.0)) / 1000.0,
         tilt_max_speed=float(_get(d, "tilt_max_speed_kmh", default=0.0)) * KMH,
+        cross_section=(float(d["cross_section_m2"]) if d.get("cross_section_m2") else None),
+        emergency_brake_stated=_get(d, "emergency_brake", default=None) is not None,
         extra={k: v for k, v in d.items() if k.startswith("x_")},
     )
 

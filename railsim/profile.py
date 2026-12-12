@@ -12,6 +12,9 @@ with z = z0 + cumsum(g * ds). Weights are asymmetric (going below ground costs m
 going above, since these lines are surface / at-grade / elevated) and are zero inside
 user-declared structures, where the ground is irrelevant. A final moving-average pass of
 the vertical-curve length enforces smooth grade changes (it cannot violate the bounds).
+Optionally (`vertical_radius_factor`) the vertical curves are then sized by speed: the grade may
+not change faster than 1 / Rv, with Rv = factor * V^2, so a fast line gets the long vertical curves
+it needs however sharp the grade break.
 
 The result also classifies each point as at-grade, fill, viaduct, cut or tunnel by its
 height relative to the ground.
@@ -23,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
+from scipy.linalg import cho_solve_banded, cholesky_banded
 from scipy.optimize import lsq_linear
 from scipy.sparse.linalg import LinearOperator
 
@@ -41,6 +45,14 @@ class ProfileDesign:
     fill_height: float = 1.0  # m above ground -> embankment
     cut_depth: float = 1.0  # m below ground -> cut
     tunnel_depth: float = 12.0  # m below ground -> tunnel (if allowed) else deep cut
+    # Vertical curves sized by speed: radius Rv (m) = vertical_radius_factor * V^2, V the design speed
+    # in km/h, and never under min_vertical_radius. 0 = off (only the fixed smoothing length above).
+    # Rail Baltica's alignment design manual (RBDG-MAN-013) gives 0.6 V^2 as recommended, 0.35 V^2 as
+    # the minimum and 0.25 V^2 as exceptional, with 10 000 m the least on main tracks; the extract read
+    # does not spell out the units, taken here as km/h and metres.
+    vertical_radius_factor: float = 0.0
+    design_speed_kmh: float = 0.0
+    min_vertical_radius: float = 0.0
 
 
 @dataclass
@@ -73,6 +85,74 @@ class Profile:
         return out
 
 
+def _rate_limited_below(f: np.ndarray, c: float) -> np.ndarray:
+    """The largest sequence <= f whose neighbours differ by at most c."""
+    out = np.array(f, dtype=float)
+    for i in range(1, len(out)):
+        if out[i] > out[i - 1] + c:
+            out[i] = out[i - 1] + c
+    for i in range(len(out) - 2, -1, -1):
+        if out[i] > out[i + 1] + c:
+            out[i] = out[i + 1] + c
+    return out
+
+
+def _clamp_grade_rate(grades: np.ndarray, ub: np.ndarray, c: float) -> np.ndarray:
+    """Grades moved as little as possible, in the largest single change, so that neighbours differ by
+    at most c and every grade stays within +-ub. It does not keep the sum of the grades (the height
+    gained along the line), so it is only used to tidy what `limit_grade_rate` leaves."""
+    lim = _rate_limited_below(ub, c)  # what the bounds themselves allow at this rate of change
+    f = np.clip(grades, -lim, lim)
+    low = _rate_limited_below(f, c)
+    high = -_rate_limited_below(-f, c)
+    return 0.5 * (low + high)
+
+
+def limit_grade_rate(grades: np.ndarray, ub: np.ndarray, c: float, max_iter: int = 4000) -> np.ndarray:
+    """The grades nearest to `grades` (least squares) whose neighbours differ by at most c, kept within
+    +-ub. Used for vertical curves of a minimum radius R on a grid of spacing ds: c = ds / R.
+
+    The sum of the grades is kept, so the line gains the same height end to end and the track only
+    moves up or down locally, where a sharp grade break is drawn out into a long curve. Solved by
+    splitting (ADMM): a banded solve and a clip per pass."""
+    f = np.clip(np.asarray(grades, dtype=float), -ub, ub)
+    n = len(f)
+    if n < 3 or np.abs(np.diff(f)).max() <= c:
+        return f
+    width = np.clip((f.max() - f.min()) / c, 8.0, 400.0)  # grid steps a full swing of grade needs
+    rho = (width / 4.0) ** 2
+    ab = np.zeros((2, n))
+    ab[1, :] = 1.0 + 2.0 * rho
+    ab[1, 0] = ab[1, -1] = 1.0 + rho
+    ab[0, 1:] = -rho
+    chol = cholesky_banded(ab)
+    v = np.clip(np.diff(f), -c, c)
+    u = np.zeros(n - 1)
+    x = f
+    for _ in range(max_iter):
+        w = v - u
+        rhs = f.copy()
+        rhs[:-1] -= rho * w
+        rhs[1:] += rho * w
+        x = cho_solve_banded((chol, False), rhs)
+        dx = np.diff(x)
+        v_new = np.clip(dx + u, -c, c)
+        u += dx - v_new
+        done = max(np.abs(dx - v_new).max(), np.abs(v_new - v).max()) < 1e-3 * c
+        v = v_new
+        if done:
+            break
+    # the last thousandth, and the bounds, exactly
+    return _clamp_grade_rate(x, ub, c)
+
+
+def vertical_radius(design: ProfileDesign) -> float:
+    """Minimum vertical-curve radius (m) the design asks for; 0 when curves are not sized by speed."""
+    if design.vertical_radius_factor <= 0 or design.design_speed_kmh <= 0:
+        return 0.0
+    return max(design.vertical_radius_factor * design.design_speed_kmh ** 2, design.min_vertical_radius)
+
+
 def flat_profile(length: float, grid: float = 20.0) -> Profile:
     s = np.linspace(0.0, length, max(int(length // grid) + 2, 2))
     z = np.zeros_like(s)
@@ -98,6 +178,11 @@ def design_profile(length: float, ground_fn, design: ProfileDesign,
     for st in stations:
         inside = np.abs(mid - st) <= design.platform_length / 2 + ds
         ub[inside] = np.minimum(ub[inside], design.platform_grade)
+    rv = vertical_radius(design)
+    if rv > 0:
+        # vertical curves sized by speed: a grade limit (a platform's) is approached no faster than
+        # the curve radius allows, so the fit itself knows how early the grade must ease
+        ub = _rate_limited_below(ub, ds / rv)
     lb = -ub
 
     w_base = np.ones(n)
@@ -171,6 +256,9 @@ def design_profile(length: float, ground_fn, design: ProfileDesign,
         sm = np.convolve(pad, np.ones(k) / k, mode="valid")
         # never relax platform limits
         grades = np.clip(sm, lb, ub)
+    if rv > 0:
+        # vertical curves sized by speed: the grade changes by at most ds / Rv per grid step
+        grades = limit_grade_rate(grades, ub, ds / rv)
     z = x[0] + np.concatenate([[0.0], np.cumsum(grades) * ds])
     grade_pts = np.concatenate([[grades[0]], (grades[:-1] + grades[1:]) / 2, [grades[-1]]])
 

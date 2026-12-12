@@ -89,6 +89,10 @@ class Route:
     zone_ranges: List[Tuple[float, float, int]] = field(default_factory=list)  # (s0, s1, zone)
     drawn_ranges: list = field(default_factory=list)  # (segment name, s0, s1) on the drawn route
     sketch_ranges: list = field(default_factory=list)  # drawn-chainage sketched stretches
+    # tunnel drag by bore (config `tunnels: {bore_m2: ...}`): free cross-section (m^2) for every
+    # tunnel structure, or by structure kind ({tunnel: 76, deep-tube: 22}); None = the stock's
+    # one tunnel_factor, as before
+    tunnel_bore: object = None
 
     def drawn_segment(self, s: float) -> Tuple[str, bool, float, float]:
         """(drawn segment name, is sketch, lat, lon) at fitted chainage s."""
@@ -127,7 +131,19 @@ class Route:
         zone = np.zeros(len(s), dtype=int)
         for s0, s1, k in self.zone_ranges:
             zone[(s >= s0) & (s <= s1)] = k
-        return TrackData(ds, s, lim, z, curv, tunnel, pf, nt, zone)
+        area = None
+        if self.tunnel_bore is not None:
+            kinds = st[idx]
+            if isinstance(self.tunnel_bore, dict):
+                area = np.zeros(len(s))
+                for kind, a in self.tunnel_bore.items():
+                    area[kinds == kind] = float(a)
+                # a tunnel kind the mapping leaves out keeps the mapping's `default`, if given
+                if "default" in self.tunnel_bore:
+                    area[tunnel & (area <= 0)] = float(self.tunnel_bore["default"])
+            else:
+                area = np.where(tunnel, float(self.tunnel_bore), 0.0)
+        return TrackData(ds, s, lim, z, curv, tunnel, pf, nt, zone, area)
 
     def latlon_at(self, s_query) -> Tuple[np.ndarray, np.ndarray]:
         h = self.horizontal
@@ -517,6 +533,13 @@ def build_route(cfg: dict, base_dir: Path, design: CurveDesign, policy: SpeedPol
     route = Route(cfg.get("name", kmz_path.stem), proj, h, prof, sp, on_route, warnings, drawn_xy)
     route.drawn_ranges = list(getattr(net, "last_route_ranges", []))
     route.sketch_ranges = list(sketch)
+    tun = cfg.get("tunnels", {}) or {}
+    if tun.get("bore_m2"):
+        route.tunnel_bore = tun["bore_m2"]
+        missing = [k for k in (tun["bore_m2"] if isinstance(tun["bore_m2"], dict) else {})
+                   if k != "default" and k not in set(prof.structure)]
+        if missing:
+            warnings.append("tunnels.bore_m2 names structure kinds not on this route: " + ", ".join(missing))
     sup = cfg.get("supply", {}) or {}
     route.supply_factor = float(sup.get("factor", 1.0))  # e.g. peak-hour voltage sag
     for z in sup.get("zones", []) or []:
