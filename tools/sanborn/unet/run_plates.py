@@ -177,13 +177,23 @@ def legacy_ok(n, s):
     f = bins_inputs(n); return all(os.path.getmtime(f[k]) <= os.path.getmtime(b) for k in ('streetmap', 'label', 'rail_ben', 'edges_ben') if os.path.exists(f[k]))
 
 
+def nets_of(n):
+    from blocks_noguide import nets_of as f  # noqa: E402
+    return f(n)
+
+
+def pin_id(an, ln):
+    return '+'.join(str(int(os.path.getmtime(os.path.join(DATA, 'unet_data', 'models', m + '.pt')))) if os.path.exists(os.path.join(DATA, 'unet_data', 'models', m + '.pt')) else 'missing' for m in (an, ln))
+
+
 def plan(n, s, rules, outver, nets, netid, redo):
     """the steps plate n needs, each with why: [(step, why)]. prepare; nets (the networks and the outline step); outline
     (the outline step alone, on the saved maps); bins (the ink sorting and the tracks)"""
     U = os.path.join(DATA, 'unet_data'); st = []; blocks = None
     if not (os.path.exists(os.path.join(DATA, 'cufp', f'22-{n}.jpg')) and os.path.exists(os.path.join(DATA, 'cufp', n, 'png_alpha_s4.npy'))): st.append(('prepare', 'no prepared scan'))
     if nets and not os.path.exists(os.path.join(U, f'{n}_guide.png')):   # a placed plate keeps its outlines and lines
-        maps = all(os.path.exists(os.path.join(U, f)) for f in (f'{n}_pred_area_ng1.png', f'{n}_lines_lines_ng1.png'))
+        an, ln = nets_of(n); netid = netid if (an, ln) == ('area_ng1', 'lines_ng1') else pin_id(an, ln)   # 12 Dec 2026: a plate with N_nets.json keeps its own pair
+        maps = all(os.path.exists(os.path.join(U, f)) for f in (f'{n}_pred_{an}.png', f'{n}_lines_{ln}.png'))
         if redo: blocks = ('nets', 'asked to redo')
         elif not maps: blocks = ('nets', 'no network maps yet')
         elif s.get('blocks_nets') != netid: blocks = ('nets', 'the networks were trained again' if s.get('blocks_nets') else 'no block step recorded')
@@ -239,7 +249,7 @@ def main():
                 r = subprocess.run([VPY, '-W', 'ignore', os.path.join(HERE, 'blocks_noguide.py'), n] + ([] if 'nets' in steps else ['--outlines-only']), cwd=DATA, capture_output=True, text=True, encoding='utf8', errors='replace')
                 log_(r, f'===== plate {n} {rec["when"]} blocks ({"networks and outline step" if "nets" in steps else "outline step only"}) exit {r.returncode}')
                 if r.returncode: raise RuntimeError('blocks: ' + ((r.stdout + r.stderr).strip().splitlines() or ['blocks_noguide.py failed'])[-1])
-                rec.update(blocks_nets=netid, outline=outver, blocks=(r.stdout.strip().splitlines() or [''])[-1].partition('|')[2].strip())
+                an, ln = nets_of(n); rec.update(blocks_nets=netid if (an, ln) == ('area_ng1', 'lines_ng1') else pin_id(an, ln), outline=outver, blocks=(r.stdout.strip().splitlines() or [''])[-1].partition('|')[2].strip())
             bf = bins_from(n)
             if 'bins' in steps and (steps['bins'] != 'after the block step, if its lines change' or bf != rec.get('bins_from')):   # 3, 4: the ink sorting, then the tracks
                 r = subprocess.run([sys.executable, INK, n], cwd=DATA, capture_output=True, text=True, encoding='utf8', errors='replace')

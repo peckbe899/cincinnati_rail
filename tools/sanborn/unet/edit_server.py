@@ -31,6 +31,16 @@ Ben, 11 December 2026, on the south edge of 51, which the plate cuts off: "we ne
 the edge of the plate, which does not correspond to the edge of a road or block". Key 4 marks a line as the edge of the
 map: saved as "verdict": "mapedge". street_map.editor_lines gives it kind map_edge: it closes a cut-off block but is no
 printed line and no street side.
+
+Ben, 11 December 2026: "separate 'my rail' from found rail" and "separate confirmed/drawn lines (1/pink) from found
+lines (green/orange)". The page alone: boxes in the bar for my lines (marked, moved or drawn), found lines (green and
+orange, not touched), my rail and found rail (the rules' tracks not checked). Nothing that is saved changes.
+
+Ben, 12 December 2026, on Claude's own checks of the plates (data/sanborn/claude_check/N/edges_claude.json, apply.py):
+"Just a starting point for me". A plate with no edges_ben.json opens from Claude's check when there is one (and it was
+made from the plate's present lines): Claude's lines come in as the saved state, each with "claude": true, drawn yellow
+on the page until Ben moves or marks it. Nothing is written until Ben changes something; his first save writes
+edges_ben.json as always (lines he has not touched keep "claude": true there), and from then on his file is what opens.
 """
 import json, os, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +49,15 @@ import cv2
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..'))
 import _ws  # noqa: E402
 SP = _ws.DATA; U = SP + 'unet_data/'; T = 512; CACHE = {}; LOCK = threading.RLock()
+DRYRUN = os.environ.get('SANBORN_EDIT_DRYRUN') == '1' or '--dry-run' in sys.argv   # a test copy of the server (edit_server.py PORT --dry-run): saves are answered, never written
+
+def claude_start(n):
+    """Claude's check of plate n as a starting state (see the note above), or (None, why)"""
+    d = SP + f'claude_check/{n}/'; cf = d + 'edges_claude.json'; lf = d + 'lines.json'; ef = U + f'{n}_edges.json'
+    if not os.path.exists(cf): return None, ''
+    if os.path.exists(ef) and (not os.path.exists(lf) or os.path.getmtime(ef) > os.path.getmtime(lf)): return None, 'stale'   # the plate's lines were made again since: the check no longer fits them
+    c = json.load(open(cf, encoding='utf8'))
+    return dict(plate=n, saved_at=c.get('saved_at'), lines=[dict(l, claude=True) for l in c['lines']]), ''
 
 def scan(n, z):
     """one plate's scan is held at a time; the lock stops two requests (a tile of the last plate, the data of the next)
@@ -146,6 +165,8 @@ class Hd(BaseHTTPRequestHandler):
             ef = U + f'{n}_edges.json'; rr = U + f'{n}_rail_rule.json'   # a plate that was never placed has no read lines: only the sheet's outline
             d = dict(plate=n, W=W, H=H, edges=(clean(json.load(open(ef, encoding='utf8'))) if os.path.exists(ef) else []) + sheet(n, W, H), rail_rule=json.load(open(rr, encoding='utf8')) if os.path.exists(rr) else None, saved=json.load(open(bf, encoding='utf8')) if os.path.exists(bf) else None,
                      rail=json.load(open(rf, encoding='utf8')) if os.path.exists(rf) else None)
+            if d['saved'] is None:   # no check of Ben's yet: start from Claude's, if there is one that fits
+                st, why = claude_start(n); d['saved'] = st; d['start'] = 'claude' if st else ('claude_stale' if why else None)
             return self.send(json.dumps(d).encode(), 'application/json')
         m = re.fullmatch(r'/bins/([0-9A-Za-z]+)', p)
         if m:
@@ -171,6 +192,7 @@ class Hd(BaseHTTPRequestHandler):
             for t in d.get('tracks', []):
                 pts = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in t.get('pts', [])]
                 if t.get('kind') in ('railroad', 'streetcar') and len(pts) >= 2: tr.append(dict(kind=t['kind'], pts=pts, **({'src': 'rule'} if t.get('src') == 'rule' else {})))   # src rule: found by the rules, not yet checked by Ben
+            if DRYRUN: return self.send(json.dumps(dict(ok=True, tracks=len(tr), dryrun=True)).encode(), 'application/json')
             os.makedirs(SP + f'picks22_guided/22-{n}', exist_ok=True); f = SP + f'picks22_guided/22-{n}/rail_ben.json'
             oldj = json.load(open(f, encoding='utf8')) if os.path.exists(f) else {}
             if oldj:   # a save that drops many tracks at once is kept apart, so nothing Ben drew is lost to a slip
@@ -187,10 +209,11 @@ class Hd(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/save/([0-9A-Za-z]+)', self.path)
         if not m: return self.send(b'not found', 'text/plain', 404)
         d = json.loads(body.decode('utf8')); n = m.group(1)
+        if DRYRUN: return self.send(json.dumps(dict(ok=True, lines=len(d.get('lines', [])), dryrun=True)).encode(), 'application/json')
         os.makedirs(SP + f'picks22_guided/22-{n}', exist_ok=True); f = SP + f'picks22_guided/22-{n}/edges_ben.json'
         json.dump(d, open(f + '.tmp', 'w', encoding='utf8', newline='\n'), indent=1); os.replace(f + '.tmp', f)
         self.send(json.dumps(dict(ok=True, lines=len(d.get('lines', [])))).encode(), 'application/json')
 
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8770
-    print(f'line editor on http://localhost:{port}', flush=True); ThreadingHTTPServer(('127.0.0.1', port), Hd).serve_forever()
+    print(f'line editor on http://localhost:{port}' + (' (dry run: nothing is saved)' if DRYRUN else ''), flush=True); ThreadingHTTPServer(('127.0.0.1', port), Hd).serve_forever()

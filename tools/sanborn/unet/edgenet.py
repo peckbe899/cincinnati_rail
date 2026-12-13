@@ -260,9 +260,12 @@ def train_data(name, root, specs, iters, seed, weights, outdir, val_every, area_
     print(json.dumps(dict(loaded_s=load_s, stored_gb=round(sum(P['S'].nbytes for P in tr) / 1e9, 3), process=mem)), flush=True)
     w = np.array([weights.get(P['plate'], 1.0) for P in tr], float); prob = w / w.sum(); drawn = np.zeros(len(tr), int)
     os.makedirs(outdir, exist_ok=True)
-    net = UNet(classes=2, in_ch=7).to(dev); opt = torch.optim.Adam(net.parameters(), 1e-3); t0 = time.time(); hist = []; best = None
+    net = UNet(classes=2, in_ch=7)
+    if U_.INIT: net.load_state_dict(torch.load(U_.INIT, map_location='cpu')); print('init from', U_.INIT, flush=True)   # 12 Dec 2026: --init, --lr (unet.py)
+    net = net.to(dev); opt = torch.optim.Adam(net.parameters(), U_.LR); t0 = time.time(); hist = []; best = None
     info = dict(name=name, kind='lines', mode='data', data=root, manifest_sha256=man_sha, manifest_content_sha256=U_.content_sha(man), seed=seed, git=U_.git_state(), trainer=dict(file=os.path.abspath(__file__), sha256=U_.sha256(__file__), unet=os.path.abspath(U_.__file__), unet_sha256=U_.sha256(U_.__file__)),
                 torch=torch.__version__, device=device.name, argv=sys.argv[1:], iters=iters, crop=CROP, batch=BATCH, line_px=LINE, tol_px=TOL, no_guide=True, guide_moved_or_blanked=False,
+                init=U_.INIT and dict(path=os.path.abspath(U_.INIT), sha256=U_.sha256(U_.INIT)), lr=U_.LR,
                 area_blank=sorted(ab), area_blank_plates=[r['plate'] for r in rec if r.get('area_blank')],
                 val_every=val_every, select_by='F1 of precision and recall (score()) on the validation pixels pooled over the plates', sampling='plate first (probability weight / sum), then a crop on it',
                 val_scope='the validation pixels predicted from their own bounding box, with area_in.png (area_ng1\'s map) as the 7th input; eval_v2 predicts the whole plate with the new area network\'s map',
@@ -282,7 +285,7 @@ def train_data(name, root, specs, iters, seed, weights, outdir, val_every, area_
             if rng.random() < 0.5: a, b, c = a[:, ::-1], b[:, ::-1], c[:, ::-1]
             a = a.astype(np.float32); a[:, :, :3] = np.clip(a[:, :, :3] * rng.uniform(0.85, 1.15) + rng.uniform(-15, 15), 0, 255)
             xs.append(a); ts.append(b); ws.append(c)
-        for g_ in opt.param_groups: g_['lr'] = 1e-3 * 0.5 * (1 + np.cos(np.pi * it / iters))
+        for g_ in opt.param_groups: g_['lr'] = U_.LR * 0.5 * (1 + np.cos(np.pi * it / iters))
         net.train(); out = net(norm(np.stack(xs)).to(dev)); tn = np.stack(ts)
         yt = torch.from_numpy(np.where(tn == 255, 0, tn).astype(np.int64)).to(dev); ok = torch.from_numpy((tn != 255).astype(np.float32)).to(dev)
         wt = torch.from_numpy(np.ascontiguousarray(np.stack(ws))).to(dev) * ok
@@ -310,7 +313,7 @@ def predict(name, plate):
     x, t, _ = load(plate); p = predict_full(net, dev, x)
     cv2.imwrite(DATA + f'{plate}_lines_{name}.png', (p * 255).astype(np.uint8)); print(plate, json.dumps(score(p, t)))
 
-VALUED = ('--iters', '--data', '--seed', '--weights', '--out', '--val-every', '--area', '--area-blank')
+VALUED = ('--iters', '--data', '--seed', '--weights', '--out', '--val-every', '--area', '--area-blank', '--init', '--lr')
 FLAGS = ('--no-guide', '--legacy-noguide')
 if __name__ == '__main__':
     a, o = [], {}; k = 1
@@ -330,7 +333,7 @@ if __name__ == '__main__':
         train_data(a[1], o['--data'][-1], a[2:], it, int(o['--seed'][-1]) if '--seed' in o else None, U_.parse_weights(o.get('--weights', [])),
                    U_.out_dir(o), U_.val_every_arg(o, U_.VAL_EVERY), [s for v in o.get('--area-blank', []) for s in v.split(',')])
     else:
-        for s in ('--seed', '--weights', '--out', '--val-every', '--area-blank'):
+        for s in ('--seed', '--weights', '--out', '--val-every', '--area-blank', '--init', '--lr'):
             if s in o: sys.exit(f'{s} is for --data (the unet_data plates train as before)')
         os.makedirs(DATA + 'models', exist_ok=True)
         train(a[1], a[2:], it) if a[0] == 'train' else predict(a[1], a[2])

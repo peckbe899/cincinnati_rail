@@ -396,14 +396,17 @@ def map_labels(N, verbose=True, val_x=None):
     return img, lab, edge, t, val, sm, counts
 
 
-def make_map(N, out, val_x=None):
+def make_map(N, out, val_x=None, no_val=False):
     d = out + N + '/'; os.makedirs(d, exist_ok=True)
     img, lab, edge, t, val, sm, counts = map_labels(N, val_x=val_x); F = {}
     cv2.imwrite(d + 'img.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 92]); F['img.jpg'] = dict(made=f'cufp/22-{N}.jpg at half size (INTER_AREA), JPEG 92, as make_labels.py')
     save_png(d + 'label.png', lab); F['label.png'] = dict(made='Ben\'s closed blocks 1; street by rays from his lines (street_rays); 255 elsewhere')
     save_png(d + 'edge.png', edge); F['edge.png'] = dict(made='his printed and drawn lines, 1 px at half size')
     save_png(d + 'lines.png', t); F['lines.png'] = dict(made='his printed and drawn lines positive (LINE 3, GAP 4 margin 255); sheet-edge, no-printed-line, map-edge and deck-edge sides 255; negatives on taught ground and along his wrong lines')
-    save_png(d + 'valmask.png', val); F['valmask.png'] = dict(made=f'1 = validation: x >= {counts["val_x_half"]} half px' + (' (int(0.75 * width): the right-hand quarter of the image)' if val_x is None else ' (--val-x)'), val_x_half=counts['val_x_half'])
+    if no_val:   # 12 Dec 2026: --no-val, the whole plate trains (fine-tuning on Ben's checked 1A, 5, 7, 51; plate 44 is the test)
+        if os.path.exists(d + 'valmask.png'): os.remove(d + 'valmask.png')
+        counts['no_val'] = True
+    else: save_png(d + 'valmask.png', val); F['valmask.png'] = dict(made=f'1 = validation: x >= {counts["val_x_half"]} half px' + (' (int(0.75 * width): the right-hand quarter of the image)' if val_x is None else ' (--val-x)'), val_x_half=counts['val_x_half'])
     F['area_in.png'] = copy(U + f'{N}_pred_{AREA_IN}.png', d + 'area_in.png'); F['area_in.png']['note'] = f'out of sample: {AREA_IN} was not trained on {N} (the batch\'s own map)'
     json.dump(sm, open(d + 'streetmap.json', 'w', encoding='utf8', newline='\n'), separators=(',', ':')); F['streetmap.json'] = dict(made='street_map.editor_lines + street_map.py\'s closing, from his edits')
     srcs = {rel(SP + f'picks22_guided/22-{N}/edges_ben.json'): sha(SP + f'picks22_guided/22-{N}/edges_ben.json'), rel(U + f'{N}_edges.json'): sha(U + f'{N}_edges.json')}
@@ -698,6 +701,7 @@ if __name__ == '__main__':
         if k != 'alley': ap.add_argument('--' + k, type=float, default=v)
     ap.add_argument('--no-alley', action='store_true'); ap.add_argument('--pseudo'); ap.add_argument('--map'); ap.add_argument('--json')
     ap.add_argument('--val-x', type=int, help='map: the validation ground is x >= VAL_X (half px); default the right-hand quarter of the image')
+    ap.add_argument('--no-val', action='store_true', help='map: no valmask.png, the whole plate is training ground (12 Dec 2026)')
     ap.add_argument('--mask', help='pseudo: hand masks, json {plate: [{box: [x0, y0, x1, y1] (full px), why: ...}]}: not taught (label, lines and edge)')
     a = ap.parse_args(); out = os.path.abspath(a.out).replace('\\', '/') + '/'
     th = {k: getattr(a, k) for k in PSEUDO if k != 'alley'}; th['alley'] = not a.no_alley
@@ -710,7 +714,7 @@ if __name__ == '__main__':
         os.makedirs(out, exist_ok=True)
     for N in plates:
         if a.mode == 'label': make_label(N, out)
-        elif a.mode == 'map': make_map(N, out, a.val_x)
+        elif a.mode == 'map': make_map(N, out, a.val_x, a.no_val)
         elif a.mode == 'pseudo': make_pseudo(N, out, th, a.outlines, a.edges, '' if (a.mapground or '').lower() == 'none' else a.mapground, os.path.abspath(a.mask) if a.mask else None)
         elif a.mode == 'verify': res.append(verify(N, out))
         else:

@@ -59,6 +59,12 @@ import _ws  # noqa: E402
 DATA = _ws.DATA + 'unet_data/'; CROP, BATCH = 384, 8
 NOGUIDE = '--no-guide' in sys.argv   # 21 Nov 2026: a network for plates that were never placed; the guide channels are blank in training and in use
 LEGACY_NOGUIDE = '--legacy-noguide' in sys.argv   # 23 Nov 2026: the 21 Nov blank-guide recipe (guide moved, 255 squares pasted)
+def _opt(k, default=None):
+    return sys.argv[sys.argv.index(k) + 1] if k in sys.argv and sys.argv.index(k) + 1 < len(sys.argv) else default
+# 12 Dec 2026 (Ben: "try retraining the models" once plates 5, 7 and 51 were checked): --init PATH starts a --data
+# training from saved weights (fine-tuning area_ng1 / lines_ng1 instead of a new draw: round 1 showed a 0.10 PQ spread
+# between seeds from scratch), and --lr X is the peak of the cosine learning rate (default 1e-3, as before).
+INIT = _opt('--init'); LR = float(_opt('--lr', 1e-3))
 FORBIDDEN = ('44', '90')   # 44: Ben's ground truth, the benchmark; 90: his planned second truth plate. Never trained on or used to choose a checkpoint
 VAL_EVERY, MAX_TRIES = 250, 20000
 
@@ -418,9 +424,12 @@ def train_data(name, root, specs, iters, seed, weights, outdir, val_every):
     w = np.array([weights.get(P['plate'], 1.0) for P in tr], float); prob = w / w.sum(); drawn = np.zeros(len(tr), int)
     os.makedirs(outdir, exist_ok=True); mem_load = mem_now(); print(json.dumps(dict(stored_gb=round(sum(P['x'].nbytes + P['lab'].nbytes + P['wm'].nbytes + P['et'].nbytes for P in tr) / 1e9, 3), process=mem_load)), flush=True)
     wt = torch.tensor([3.0, 1.0]).to(dev)
-    net = UNet().to(dev); opt = torch.optim.Adam(net.parameters(), 1e-3); t0 = time.time(); hist = []; best = None
+    net = UNet()
+    if INIT: net.load_state_dict(torch.load(INIT, map_location='cpu')); print('init from', INIT, flush=True)
+    net = net.to(dev); opt = torch.optim.Adam(net.parameters(), LR); t0 = time.time(); hist = []; best = None
     info = dict(name=name, kind='area', mode='data', data=root, manifest_sha256=man_sha, manifest_content_sha256=content_sha(man), seed=seed, git=git_state(), trainer=dict(file=os.path.abspath(__file__), sha256=sha256(__file__)),
                 torch=torch.__version__, device=device.name, argv=sys.argv[1:], iters=iters, crop=CROP, batch=BATCH, no_guide=True, guide_moved_or_erased=False, val_every=val_every,
+                init=INIT and dict(path=os.path.abspath(INIT), sha256=sha256(INIT)), lr=LR,
                 select_by='iou_street on the validation pixels pooled over the plates, then accuracy', sampling='plate first (probability weight / sum), then a crop on it',
                 val_scope='each plate\'s validation pixels predicted from their own bounding box (no scan beyond it); eval_v2 predicts the whole plate, which moved IoU street by about 0.01 on 1A (review-code test_valcontext): checkpoints closer than that are within tiling noise',
                 load=dict(stored_bytes=int(sum(P['x'].nbytes + P['lab'].nbytes + P['wm'].nbytes + P['et'].nbytes for P in tr)), process_after_load=mem_load), plates=rec)
@@ -438,7 +447,7 @@ def train_data(name, root, specs, iters, seed, weights, outdir, val_every):
             if rng.random() < 0.5: a, b, c_, e_ = a[:, ::-1], b[:, ::-1], c_[:, ::-1], e_[:, ::-1]
             a = a.astype(np.float32); a[:, :, :3] = np.clip(a[:, :, :3] * rng.uniform(0.8, 1.2) + rng.uniform(-20, 20) + rng.normal(0, 3, 3), 0, 255)
             xs.append(a); ys.append(b); ws.append(c_); es.append(e_)
-        for g in opt.param_groups: g['lr'] = 1e-3 * 0.5 * (1 + np.cos(np.pi * it / iters))
+        for g in opt.param_groups: g['lr'] = LR * 0.5 * (1 + np.cos(np.pi * it / iters))
         net.train(); out = net(norm(np.stack(xs)).to(dev))
         yt = torch.from_numpy(np.stack(ys).astype(np.int64)).to(dev); wtm = torch.from_numpy(np.ascontiguousarray(np.stack(ws))).to(dev)
         ce = F.cross_entropy(out[:, :2], yt, weight=wt, ignore_index=255, reduction='none'); ok = (yt != 255).float()
@@ -482,7 +491,7 @@ def predict(name, plate):
     cv2.imwrite(DATA + f'{plate}_pred_{name}.png', (p * 255).astype(np.uint8)); cv2.imwrite(DATA + f'{plate}_edgepred_{name}.png', (predict_full.edge * 255).astype(np.uint8))
     print('wrote', f'{plate}_pred_{name}.png', p.shape)
 
-VALUED = ('--iters', '--data', '--seed', '--weights', '--out', '--val-every')
+VALUED = ('--iters', '--data', '--seed', '--weights', '--out', '--val-every', '--init', '--lr')
 FLAGS = ('--no-guide', '--legacy-noguide')
 def parse(argv):
     """positional words and options; an option this file does not know is an error"""
@@ -507,6 +516,6 @@ if __name__ == '__main__':
         train_data(a[1], o['--data'][-1], a[2:], it, int(o['--seed'][-1]) if '--seed' in o else None, parse_weights(o.get('--weights', [])),
                    out_dir(o), val_every_arg(o, VAL_EVERY))
     else:
-        for k in ('--seed', '--weights', '--out', '--val-every'):
+        for k in ('--seed', '--weights', '--out', '--val-every', '--init', '--lr'):
             if k in o: sys.exit(f'{k} is for --data (the unet_data plates train as before)')
         train(a[1], a[2:], it) if a[0] == 'train' else predict(a[1], a[2])

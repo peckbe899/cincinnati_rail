@@ -71,6 +71,16 @@ def outline_version():
     return h.hexdigest()[:12]
 
 
+def nets_of(N):
+    """the pair plate N's maps are made with: unet_data/N_nets.json if there is one, else AREA, LINES. 12 December 2026:
+    Ben asked for the training set's unchecked plates to be redone with the pair fine-tuned on his checked plates
+    (train_v3.py); `--area NAME --lines NAME` runs that pair on a plate and writes N_nets.json, so a later run (an outline
+    step change, run_plates.py) keeps using it there and never puts the old pair's lines back"""
+    f = U + f'{N}_nets.json'
+    if os.path.exists(f): d = json.load(open(f, encoding='utf8')); return d['area'], d['lines']
+    return AREA, LINES
+
+
 def protected(N):
     """Ben has edited plate N's lines: his edges_ben.json is keyed to its N_edges.json, which must then stay as it is"""
     return os.path.exists(SP + f'picks22_guided/22-{N}/edges_ben.json') and os.path.exists(U + f'{N}_edges.json')
@@ -94,7 +104,7 @@ def step4(polys, keep_unlined=None, rail_drop=None):
 def predict(N, nets, odir):
     """steps 1 and 2: the two networks' maps of plate N, written into odir (unet_data/ or --out DIR)"""
     import unet as A, edgenet as E  # noqa: E402   (torch: only here)
-    dev, na, nl = nets
+    dev, na, nl, AREA, LINES = nets
     full = cv2.imread(SP + f'cufp/22-{N}.jpg')
     if full is None: raise RuntimeError(f'no scan cufp/22-{N}.jpg')
     H, W = full.shape[:2]; img = cv2.resize(full, (W // 2, H // 2), interpolation=cv2.INTER_AREA); z = np.zeros(img.shape[:2], np.uint8)
@@ -105,8 +115,8 @@ def predict(N, nets, odir):
     return f'plate {N:4s} block share {float((p > 0.5).mean()):.2f}, line share {float((q > 0.5).mean()):.3f}'
 
 
-def run(N, nets, pred_only, outlines_only=False, out=None):
-    t0 = time.time(); odir = (os.path.abspath(out).replace('\\', '/') + '/') if out else U
+def run(N, nets, pred_only, outlines_only=False, out=None, names=None):
+    AREA, LINES = names or nets_of(N); t0 = time.time(); odir = (os.path.abspath(out).replace('\\', '/') + '/') if out else U
     if out: os.makedirs(odir, exist_ok=True)
     if outlines_only:
         maps = [odir + f'{N}_pred_{AREA}.png', odir + f'{N}_lines_{LINES}.png']
@@ -143,19 +153,30 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser(description='block recognition on plates never placed (see the docstring)', allow_abbrev=False)
     ap.add_argument('plates', nargs='+', metavar='N'); ap.add_argument('--pred-only', action='store_true', help='stop after the two networks')
     ap.add_argument('--outlines-only', action='store_true', help='steps 3 and 4 only, on the saved maps'); ap.add_argument('--out', help='write every output here, nothing into the repo')
+    ap.add_argument('--area', help='the area network (unet_data/models/NAME.pt) instead of the plate\'s own (N_nets.json, else area_ng1); with --lines, and without --out, it is written into N_nets.json')
+    ap.add_argument('--lines', help='the line network, as --area')
     A_ = ap.parse_args()   # an option it does not know is an error (exit 2), never ignored
-    pl = [n.upper() for n in A_.plates]; out = A_.out; only = A_.outlines_only; nets = None
-    if not only:
+    pl = [n.upper() for n in A_.plates]; out = A_.out; only = A_.outlines_only; cache = {}
+    if bool(A_.area) != bool(A_.lines): sys.exit('--area and --lines go together')
+    for m in ((A_.area, A_.lines) if A_.area else ()):
+        if not os.path.exists(U + f'models/{m}.pt'): sys.exit(f'no network unet_data/models/{m}.pt')
+    def nets_for(names):
         import torch  # noqa: E402
         import unet as A  # noqa: E402
-        for m in (AREA, LINES):
-            if not os.path.exists(U + f'models/{m}.pt'): sys.exit(f'no network {m} yet (unet_data/models/{m}.pt): train it first with train_noguide.py')
-        dev = A.device()
-        na = A.UNet(); na.load_state_dict(torch.load(U + f'models/{AREA}.pt', map_location='cpu')); na.to(dev)
-        nl = A.UNet(classes=2, in_ch=7); nl.load_state_dict(torch.load(U + f'models/{LINES}.pt', map_location='cpu')); nl.to(dev)
-        nets = (dev, na, nl)
+        for m in names:
+            if not os.path.exists(U + f'models/{m}.pt'): raise RuntimeError(f'no network {m} yet (unet_data/models/{m}.pt): train it first with train_noguide.py')
+        if 'dev' not in cache: cache['dev'] = A.device()
+        for m, kw in zip(names, (dict(), dict(classes=2, in_ch=7))):
+            if m not in cache: net = A.UNet(**kw); net.load_state_dict(torch.load(U + f'models/{m}.pt', map_location='cpu')); net.to(cache['dev']); cache[m] = net
+        return (cache['dev'], cache[names[0]], cache[names[1]], names[0], names[1])
     bad = 0
     for n in pl:
-        try: run(n, nets, A_.pred_only, only, out)
+        try:
+            names = (A_.area, A_.lines) if A_.area else nets_of(n)
+            if A_.area and not out and not only:   # the plate keeps this pair from now on (nets_of)
+                json.dump(dict(plate=n, area=A_.area, lines=A_.lines, set=time.strftime('%Y-%m-%d %H:%M:%S'), by='blocks_noguide.py --area --lines',
+                               why='Ben, 12 Dec 2026: the training set\'s unchecked plates redone with the pair fine-tuned on his checked plates (train_v3.py)'),
+                          open(U + f'{n}_nets.json', 'w', encoding='utf8', newline='\n'), indent=1)
+            run(n, None if only else nets_for(names), A_.pred_only, only, out, names)
         except Exception as e: bad += 1; print(f'plate {n:4s} FAILED: {e}', flush=True)
     sys.exit(1 if bad else 0)
