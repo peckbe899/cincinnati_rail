@@ -293,6 +293,7 @@ class Planner:
     ) -> None:
         self.store = ReadOnlyStore(store)
         self._state = _store_state(store)
+        self._chain = getattr(store, "chain", None)
         self._memo: OrderedDict[tuple[str, str, str], _Kept] = OrderedDict()
         self._memo_lock = threading.Lock()
         self._locks: dict[tuple[str, str, str], threading.Lock] = {}
@@ -403,6 +404,9 @@ class Planner:
 
     def _plan(self, type_name: str, scope: str, view: View, stack: tuple = ()) -> Plan:
         jt = self.registry.get(type_name)
+        if callable(self._chain):
+            # a scenario that is not there (a restored database) is no design without records: NotFound, and no plan
+            self._chain(view.layer)
         ctx = PlanContext(self, jt, scope, view, stack)
         inputs = jt.plan(ctx, scope)
         deps, kinds, axes_read, needs, missing, upkeys = ctx._collected()
