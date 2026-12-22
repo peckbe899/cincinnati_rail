@@ -232,6 +232,13 @@ Increment 2 (next, in order; spec section 11):
   the hub's curves may stay fitted to the drawn path until 2.1.14 (Line 1 is -5.2 % on them, +0.6 % on the KMZ's);
   (4) register `ground.source`, `ground.sample_window_m` and the `railsim.*` params and `run.*` rule ids of plan
   section 5.
+- [ ] I2.1b **Options table, Metro only** (moved up from 2.6.2 by Ben, 22 Dec; starts once I2.1 is settled). A pinned
+  base and two or more scenarios of one line, a row each: run time each way, average speed, steepest grade, tightest
+  curve, station depths, length by structure type, open issues; each cell the value and its difference from the base,
+  with the better direction stated per column and differences under a threshold left plain; a click opens that scenario
+  on the sheet. No total score. Detail: `claude/hub_maps/kpf_ideas.md` feature 1. Riders, flows and the compare pane
+  for every other view stay in 2.6.2. Gate: three Line 6 scenarios side by side, every figure equal to what the line
+  sheet shows for that scenario, nothing recomputed that has not changed.
 - [ ] I2.2 Engine ports: `reframeDoc`, `defaultAlign`, the level solver rewritten, the structure solver from the
   registry with rule ids, flags as data; zero unexplained differences on the 16 Metro routes.
 - [ ] I2.3 Review-queue actions in the app (resolve, rebase, promote); the three params the
@@ -241,7 +248,7 @@ Increment 2 (next, in order; spec section 11):
 Ideas from KPF Urban Interface (22 Dec, **proposed, not ruled**): `claude/hub_maps/kpf_ideas.md` lists twelve features and
 the item each one extends (options table 2.6.2, network by year 2.3.3, colour by measure 2.3.12, filter cards 2.3.5,
 service through the day 2.4.1 and 2.4.3, floors-only stations 2.5.4; reach from a station, room to move, and frames
-and chapters are new). Nothing in it changes the order above until Ben rules.
+and chapters are new). Ben has ruled on one so far: the Metro options table moves up (I2.1b). The rest change nothing until he rules.
 
 Exit for slice 0: migrations apply to empty and seeded databases; the registry lists every rule the page applies;
 the baseline and gates are committed and pass; the 1912 surface meets its spec or its misses are listed; the
@@ -390,7 +397,8 @@ bridges reproduce the page's facts table from records.
 - [ ] 2.6.1 The ridership model recovered (v17 scripts) or rebuilt from the docs to v17's totals (8,120,167 weekday
   trips, canon), by era and scenario. Options if the scripts are gone: (a) rebuild from the project docs in Python;
   (b) re-implement in SQL over the model's demand tables (DuckDB). Lean: (a), unless (b) is faster for the grid.
-- [ ] 2.6.2 Loads to the stringlines, flows to the stations, the statistics tables, the compare pane everywhere.
+- [ ] 2.6.2 Loads to the stringlines, flows to the stations, the statistics tables, the compare pane everywhere (the
+  Metro options table comes first, as I2.1b).
 
 ### Slice 7: hardening and retirement
 

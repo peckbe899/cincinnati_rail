@@ -1,6 +1,6 @@
 # Ideas from KPF Urban Interface for the hub
 
-Status: proposal for the plan, 22 December 2026. Nothing here is ruled and nothing is built. Ben said to wait on the city, so this lists what to plan, not what to start. KPF Urban Interface (KPFui) is the research and computational design group of the architects Kohn Pedersen Fox.
+Status: proposal for the plan, 22 December 2026. Nothing is built. Ruled so far: feature 1 (Metro only) moves up to follow I2.1, as checklist item I2.1b (Ben, 22 December). The rest is not ruled. Ben said to wait on the city, so this lists what to plan, not what to start. KPF Urban Interface (KPFui) is the research and computational design group of the architects Kohn Pedersen Fox.
 
 How to read it:
 - **Saw** means read on a saved ui.kpf.com page or seen in a picture on it. **Inferred** means a conclusion from those. **Second-hand** means a search summary only.
@@ -144,7 +144,7 @@ Sizes: **small** adds to a pane or record that exists or is planned; **medium** 
 | When | What can join | Note |
 |---|---|---|
 | Now, in the plan text only | Unit, period and basis on every figure; one legend pattern; "baseline, not canon" wording | Rules for later work, no code |
-| After I2.1 | Feature 1, Metro only | Needs Ben's agreement to move part of 2.6.2 forward |
+| After I2.1 | Feature 1, Metro only | Agreed by Ben, 22 December (I2.1b) |
 | I2.4 | Opening dates on sections and stations; placeholders marked | Needed by every feature over time |
 | After I2.2, beside 2.1.15 | Feature 5, one point on one line | Try it on Line 6 or Line 1 and measure the speed first |
 | Slice 3 | Features 2, 3 and 8; map frames from 6 | Extends 2.3.3, 2.3.5 and 2.3.12 |
@@ -160,7 +160,7 @@ Sizes: **small** adds to a pane or record that exists or is planned; **medium** 
 
 ## 5. Questions only Ben can answer
 
-1. City building work is on hold until the rest of the hub is complete (24 November) and the Sanborn maps are finished (22 December). Does "wait" now also cover the features here that need no buildings? If not, may a small Metro options table (feature 1) come forward from slice 6?
+1. City building work is on hold until the rest of the hub is complete (24 November) and the Sanborn maps are finished (22 December). Does "wait" now also cover the features here that need no buildings?
 2. Which five or six figures decide between two designs for you, and is the base always main?
 3. Does "finishing the Sanborn maps" include outlining each building and reading its storeys, material and use? The present tracing covers streets, blocks and rail.
 4. For reach: which time budgets matter, and what should the hub assume for waiting and transfers until headways exist?
