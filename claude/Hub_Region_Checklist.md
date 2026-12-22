@@ -238,6 +238,11 @@ Increment 2 (next, in order; spec section 11):
   engine still takes from page defaults registered (`transition_share`, `short_curve_flag_m`, `design_passes`).
 - [ ] I2.4 Chronology, eras, operations, rolling stock and services imported (556 segments, partial dates).
 
+Ideas from KPF Urban Interface (22 Dec, **proposed, not ruled**): `claude/hub_maps/kpf_ideas.md` lists twelve features and
+the item each one extends (options table 2.6.2, network by year 2.3.3, colour by measure 2.3.12, filter cards 2.3.5,
+service through the day 2.4.1 and 2.4.3, floors-only stations 2.5.4; reach from a station, room to move, and frames
+and chapters are new). Nothing in it changes the order above until Ben rules.
+
 Exit for slice 0: migrations apply to empty and seeded databases; the registry lists every rule the page applies;
 the baseline and gates are committed and pass; the 1912 surface meets its spec or its misses are listed; the
 bridges reproduce the page's facts table from records.
