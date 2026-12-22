@@ -22,7 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "rules" / "registry.yaml"
 
-DOMAINS = {"geometry", "ground", "structure", "station", "platform", "clearance", "era", "network", "river", "road", "access"}
+DOMAINS = {"geometry", "ground", "structure", "station", "platform", "clearance", "era", "network", "river", "road", "access", "run"}
 STATUSES = {"ratified", "provisional", "unratified", "superseded"}
 SYSTEMS = {"metro", "tri", "apex"}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$")

@@ -23,8 +23,8 @@ neighbour view of a line (what the lines crossing it read) and the whole solve o
 see their class docs.
 
 **The ground** (I2.1). ``station_facts``, ``solve_structure`` and a ``neighbour`` that solves its own design read the
-ground the param ``ground.source`` names (``inputs.ground_source``): at ``line_file`` (the default while the param is
-not registered) the line file's ``ground_profile``, exactly as before; at ``region`` the ``ground.profile`` result of
+ground the param ``ground.source`` names (``inputs.ground_source``): at ``line_file`` (the registered
+value) the line file's ``ground_profile``, exactly as before; at ``region`` the ``ground.profile`` result of
 the section at the view's year and timeline (``ctx.need``), which ``run`` lays in (``inputs.lay_ground``,
 ``solve_input.lay_dem``), each sample it lacks from the line file. The plan leaves ``ground_from`` in the input for
 that, also at ``line_file`` where the line file has a gap (the region ground fills it); ``meta.ground_source`` then

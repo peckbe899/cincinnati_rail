@@ -30,7 +30,7 @@ import numpy as np
 from region.ground import layers as L
 
 WINDOW_M = 1000.0
-"""The length of line one compose covers (param ``ground.sample_window_m`` once registered)."""
+"""The length of line one compose covers (the param ``ground.sample_window_m`` is registered at it)."""
 MARGIN_M = 20.0
 """Around each window's points: more than the zones' feather (16 m) plus a cell, so windows join without a seam."""
 GROUND_TIERS = ("ground_1912_real", "ground_2026")

@@ -9,7 +9,8 @@ the track network, the ground fetch and the Metro profile port) is replaced by f
   the solved rail (``profiles.solve_section``), the tunnel flags (``profiles.solve_structure``), the fit and the
   stops from the records, on the 2 m run grid;
 - ``railsim.run@1`` (scope a route; process host; axis year): both directions through railsim's own ``Simulator``
-  (``adapter.py``, contract ``run_result/0``), with the era, train, dwell and padding of the year;
+  (``adapter.py``, contract ``run_result/0``), with the era, train, dwell and padding of the year; a train that
+  cannot climb a grade is an error that says where it stalls (``standstill.py``);
 - ``railsim.attribution@1`` (scope a route; process host; axis year): where the time goes (``attribution.py``): the
   seconds each speed restriction, the grades and the tunnel drag cost, by re-running without each.
 
@@ -25,5 +26,6 @@ lists the declared fallback files for doctor.
 
 Parity with ``tests/baseline/runtimes.json`` is in ``tests/railsim``: ``test_adapter.py`` (railsim's own route
 through the adapter gives the baseline exactly), ``test_parity.py`` (Line 6 within 1 % from the records, and every
-Metro line's difference classed) and ``parity.py`` (the decomposition).
+Metro line's difference classed) and ``parity.py`` (the decomposition). Ben's current design has its own record there,
+``reference_<date>.json`` (``reference.py`` makes it, ``test_reference.py`` holds the hub to it).
 """

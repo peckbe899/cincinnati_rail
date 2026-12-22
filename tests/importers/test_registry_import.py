@@ -30,7 +30,7 @@ def test_rules_and_params_import():
     assert records == list(REGISTRY.records({"registry": REGISTRY_FILE}, FakeIds("registry")))  # pure
     rules = [r for r in records if r["kind"] == "rule"]
     params = [r for r in records if r["kind"] == "param"]
-    assert len(rules) == 137 and len(params) == 163
+    assert len(rules) == 148 and len(params) == 189
     # the inputs round trip: the registry's lists come back (dates as ISO text, feet restored)
     doc = read_registry(REGISTRY_FILE)
     back = registry_of(records)
@@ -39,7 +39,7 @@ def test_rules_and_params_import():
     with read_only() as store:
         stored_rules = all_records(store, "rule")
         stored_params = [p for p in all_records(store, "param") if p["data"]["scope"] is None]
-        assert len(stored_rules) == 137 and len(stored_params) == 163
+        assert len(stored_rules) == 148 and len(stored_params) == 189
         assert {r["layer"] for r in stored_rules + stored_params} == {"import:registry"}
         assert resolve(store, MAIN, "settings.platform") == 121.92
         assert resolve(store, MAIN, "settings_rer.vcRadius") == 3000

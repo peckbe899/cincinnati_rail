@@ -3,7 +3,7 @@
 // this file (line, output, class, rule or parity item, note), reviewed like a golden update: no rule id, no class.
 // A difference with no class is unexplained, and the package's test fails on it.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parse } from "yaml";
 import { RULE_IDS } from "../../src/rules.gen.ts";
 
@@ -83,5 +83,6 @@ export function reportOf(pkg: string, byLine: Record<string, OutputResult[]>): R
 }
 
 export function writeReport(r: Report): void {
+  mkdirSync(new URL("report/", PORT_TEST_DIR), { recursive: true }); // git-ignored, so not in a fresh checkout
   writeFileSync(new URL(`report/${r.package}.json`, PORT_TEST_DIR), `${JSON.stringify(r, null, 2)}\n`);
 }

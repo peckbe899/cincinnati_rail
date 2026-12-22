@@ -61,7 +61,7 @@ def test_rebuild_leaves_git_clean_and_byte_identical(hub_var):
     for name, r in first["imports"].items():
         assert r["errors"] == [] and r["conflicts"] == 0, name
     assert first["imports"]["profile_lines"]["counts"]["created"] == 1421
-    assert first["imports"]["registry"]["counts"]["created"] == 300
+    assert first["imports"]["registry"]["counts"]["created"] == 337
     # 13 profiles, 24 roadmap items, a camera, 13 authorities; 436 platforms with their side, 436 station complexes
     # and the Chronology
     assert first["layers"]["legacy:old_hub"]["records"] == 13 + 24 + 1 + 13 + 436 + 436 + 1

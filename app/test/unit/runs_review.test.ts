@@ -8,7 +8,14 @@ import { URL as NodeURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api/client.ts";
 import type { HubEvent, ResultMeta } from "../../src/api/types.ts";
-import { DRAFT_PAUSE_MS, RUN_JOB, type RunResult, Runs, type RunsApi } from "../../src/plugins/line-sheet/runs.ts";
+import {
+  DRAFT_PAUSE_MS,
+  RUN_JOB,
+  type RunResult,
+  Runs,
+  type RunsApi,
+  runFailure,
+} from "../../src/plugins/line-sheet/runs.ts";
 
 const RAW = JSON.parse(readFileSync(new NodeURL("./fixtures/run_result_line6.json", import.meta.url), "utf-8")) as {
   key: string;
@@ -122,5 +129,68 @@ describe("runs.ts review", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(runs.draft).toBeNull();
     expect(runs.shown()?.key).toBe("k1");
+  });
+
+  it("an edit the train cannot climb says so, shows no draft times, and clears with the edit", async () => {
+    const said = "the train stalls at 26+215 on 312 per mille toward Beechgrove (it can start on at most 154 there)";
+    let n = 0;
+    const { api: a } = api({
+      compute: async () => ({ key: "k1", state: "hit", job: null }),
+      railsimDraft: (async () => {
+        n += 1;
+        if (n === 2) throw new ApiError({ status: 422, code: "stalled", title: "The train stalls", detail: said });
+        return { ...RAW.meta, draft: true, key: `d${n}`, cached: false, ms: 1, types: "draft", base: {}, edit_rev: n };
+      }) as unknown as RunsApi["railsimDraft"],
+    });
+    const runs = new Runs({ api: a, onChange: () => {}, dragging: () => false, now: () => Date.now() });
+    runs.open({ sectionId: SEC, routeId: ROUTE, view: VIEW, token: TOKEN }, true);
+    await flush();
+    const edit = async (rev: number) => {
+      runs.edited();
+      runs.ready({ rev, input: {}, typeRuns: null, dirty: true });
+      await vi.advanceTimersByTimeAsync(DRAFT_PAUSE_MS + 10);
+      await flush();
+    };
+    await edit(1);
+    expect(runs.draft?.key).toBe("d1");
+    await edit(2);
+    expect(runs.status()).toMatchObject({ error: `no run time for this edit: ${said}`, updating: false });
+    expect(runs.draft).toBeNull(); // the earlier edit's times are not this one's
+    await edit(3);
+    expect(runs.status().error).toBeNull();
+    expect(runs.draft?.key).toBe("d3");
+    n = 1;
+    await edit(4);
+    expect(runs.status().error).toContain(said);
+    runs.clean(); // undone
+    expect(runs.status().error).toBeNull();
+    expect(runs.shown()?.key).toBe("k1");
+  });
+
+  it("a saved design the train cannot climb gives the hub's sentence, not a traceback, until it is put right", async () => {
+    const said = "the train stalls at 26+215 on 312 per mille toward Beechgrove (it can start on at most 154 there)";
+    const trace = `Traceback (most recent call last):\n  File "x.py", line 1, in run\nregion.ext.railsim.standstill.Stalled: ${said}`;
+    const { api: a } = api({
+      compute: async () => ({ key: "k1", state: "hit", job: null }),
+      result: async (k) => (k === "k-bad" ? ({ ...meta(k), status: "error", error: trace } as ResultMeta) : meta(k)),
+    });
+    const runs = new Runs({ api: a, onChange: () => {}, dragging: () => false, now: () => Date.now() });
+    runs.open({ sectionId: SEC, routeId: ROUTE, view: VIEW, token: TOKEN }, true);
+    await flush();
+    const job = { id: "j", type: RUN_JOB, scope: ROUTE, view: TOKEN, progress: 0, state: "failed" as const };
+    runs.event({
+      type: "job",
+      seq: null,
+      data: { ...job, msg: "error", error: `region.ext.railsim.standstill.Stalled: ${said}` },
+    });
+    expect(runs.status()).toMatchObject({ error: `no run time: ${said}`, updating: false });
+    runs.event(result(RUN_JOB, ROUTE, "k-bad"));
+    await flush();
+    expect(runs.status().error).toBe(`no run time: ${said}`);
+    runs.event(result(RUN_JOB, ROUTE, "k1")); // the design put back: its run is the one shown already
+    await flush();
+    expect(runs.status().error).toBeNull();
+    expect(runFailure("ValueError: no train")).toBe("the run failed: no train");
+    expect(runFailure("")).toBe("the run failed: see the job log");
   });
 });

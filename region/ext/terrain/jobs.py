@@ -1,8 +1,8 @@
 """The terrain feature's job type: ``ground.profile@1`` (I2.1; section 6 of the architecture, "Key composition").
 
 **ground.profile@1** (scope: a section id; host: a process). ``plan`` reads the section record (its drawn path,
-length and grid step), the view's year and timeline (``ctx.axis``), the param ``ground.sample_window_m`` (1000 m
-while it is not registered) and, through ``ctx.file``, every file compose reads for that year and timeline
+length and grid step), the view's year and timeline (``ctx.axis``), the param ``ground.sample_window_m`` (1000 m,
+also where no record holds it) and, through ``ctx.file``, every file compose reads for that year and timeline
 (``profile.ground_files``: the canon 1912 base and the 2026 canon ground with the rasters their VRTs point at, the
 works ledger, and each work present at that year with its layers). ``run`` samples region.ground along the path on
 the section's grid (``profile.sample_path``) and returns:

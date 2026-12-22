@@ -9,9 +9,11 @@ RouteInput alone:
 - ``speed.build_speed_profile`` (the curve limits for this train, plus the RouteInput's fixed restrictions);
 - ``line.StationInfo`` per stop (class, platform length, PSD, dwell override);
 
-then ``line.Route.track_data`` (through ``app.run_direction``, both directions), ``app.apply_padding`` and the
-numbers of ``app.summary_dict``. It replaces ``build_route`` only: it never calls ``app.main``, ``build_route``,
-``elevation``, ``kml``, ``report`` or ``MetroProfile.load``, and it writes nothing.
+then, per direction, what ``app.run_direction`` does (``run_direction`` here: ``line.Route.track_data``,
+``app._stops_for`` and the ``Simulator``, guarded so that a train that stalls on a grade is a ``Stalled`` error with a
+plain sentence at once, ``standstill.py``), ``app.apply_padding`` and the numbers of ``app.summary_dict``. It replaces
+``build_route`` only: it never calls ``app.main``, ``build_route``, ``elevation``, ``kml``, ``report`` or
+``MetroProfile.load``, and it writes nothing.
 
 The answer's arrays are on the section grid of ``meta.grid`` (10 m, ``c = i * 10``): the posted limit, and per
 direction the front's speed and the time it passes each sample (NaN where the train never is); the traces are every
@@ -125,29 +127,86 @@ def build(meta: Mapping[str, Any], arrays: Mapping[str, np.ndarray], settings: M
     def dwell_of(st: Any) -> float:
         return metro.dwell_fn(st, train, cfg, False)
 
-    return {"route": route, "train": train, "driver": driver, "dwell_of": dwell_of, "cfg": cfg}
+    c = np.asarray(arrays["c_m"], dtype=float)
+    return {
+        "route": route,
+        "train": train,
+        "driver": driver,
+        "dwell_of": dwell_of,
+        "cfg": cfg,
+        "c_of_s": lambda x: float(np.interp(x, s, c)),
+    }
+
+
+def run_direction(
+    route: Any,
+    train: Any,
+    driver: Any,
+    dwell_of: Any,
+    reverse: bool,
+    *,
+    ds: float,
+    stop_position: str,
+    reversal_min_s: float,
+) -> Any:
+    """``app.run_direction`` with the guarded simulator: the same calls in the same order, so the same result bit for
+    bit where the train gets through (``test_standstill.py`` holds the two equal); ``Stalled`` where it does not."""
+    from railsim import app
+    from railsim.dynamics import Stop
+
+    from .standstill import GuardedSimulator
+
+    td = route.track_data(ds)
+    if reverse:
+        td = td.reversed()
+    seq, stop_s, dwell, jumps = app._stops_for(route, train, reverse, dwell_of, stop_position, 1.0, reversal_min_s)
+    stops = [Stop(s, st.name, d, j) for s, st, d, j in zip(stop_s, seq, dwell, jumps, strict=True)]
+    res = GuardedSimulator(train, td, driver, None).run(stops)
+    return app.DirectionResult(f"{seq[0].name} -> {seq[-1].name}", seq, stop_s, dwell, res, reverse)
 
 
 def run_directions(
     parts: Mapping[str, Any], options: Mapping[str, Any], *, driver: Any = None, route: Any = None
 ) -> list[Any]:
-    """Both directions through ``app.run_direction`` (forward is rising chainage), padded (``app.apply_padding``)."""
+    """Both directions (``run_direction``; forward is rising chainage), padded (``app.apply_padding``). A train that
+    stalls raises ``Stalled`` with one sentence for the directions it stalls in and ``stalls``, a row for each."""
     from railsim import app
 
+    from .standstill import Stalled, sentence
+
+    the_route = route or parts["route"]
     out = []
+    stalls: list[dict[str, Any]] = []
     for rev in (False, True):
-        dr = app.run_direction(
-            route or parts["route"],
-            parts["train"],
-            driver or parts["driver"],
-            parts["dwell_of"],
-            rev,
-            ds=float(options["grid_m"]),
-            stop_position=str(options["stop_position"]),
-            reversal_min_s=float(options["reversal_min_s"]),
-        )
+        try:
+            dr = run_direction(
+                the_route,
+                parts["train"],
+                driver or parts["driver"],
+                parts["dwell_of"],
+                rev,
+                ds=float(options["grid_m"]),
+                stop_position=str(options["stop_position"]),
+                reversal_min_s=float(options["reversal_min_s"]),
+            )
+        except Stalled as e:
+            s = the_route.length - e.front_m if rev else e.front_m
+            ends = [st for st in the_route.stations if st.stop]
+            stalls.append(
+                {
+                    "dir": -1 if rev else 1,
+                    "toward": ends[0 if rev else -1].name,
+                    "s_m": s,
+                    "c_m": parts["c_of_s"](s),
+                    "grade_permille": e.grade_permille,
+                    "limit_permille": e.limit_permille,
+                }
+            )
+            continue
         app.apply_padding(dr, parts["cfg"].get("padding") or {})
         out.append(dr)
+    if stalls:
+        raise Stalled(sentence(stalls), stalls=stalls)
     return out
 
 
@@ -266,7 +325,8 @@ def _zones(route: Any, s_to_c: Callable[[np.ndarray], np.ndarray]) -> list[dict[
 def run_route(
     meta: Mapping[str, Any], arrays: Mapping[str, np.ndarray], settings: Mapping[str, Any]
 ) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
-    """The RunResult of one RouteInput (see the module doc): ``(meta, arrays)``."""
+    """The RunResult of one RouteInput (see the module doc): ``(meta, arrays)``. ``Stalled`` when the train cannot
+    climb a grade of it."""
     from railsim.speed import curve_speed
 
     parts = build(meta, arrays, settings)
@@ -373,4 +433,12 @@ def run_route(
     return out_meta, out_arrays
 
 
-__all__ = ["RESULT_CONTRACT", "RESULT_STEP_M", "build", "run_directions", "run_route", "train_of"]
+__all__ = [
+    "RESULT_CONTRACT",
+    "RESULT_STEP_M",
+    "build",
+    "run_direction",
+    "run_directions",
+    "run_route",
+    "train_of",
+]

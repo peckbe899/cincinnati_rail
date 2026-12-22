@@ -251,7 +251,7 @@ def section_input(ctx: Any, section_id: str, *, step_m: float | None = None, gro
 GROUND_SOURCE = "ground.source"
 """The param naming the ground the profiles read: ``line_file`` (the ``ground_profile`` record, the ground Ben's
 designs and the old page were made on) or ``region`` (the ``ground.profile`` result: region.ground at the view's
-year and timeline). Until the registry has it, ``line_file``."""
+year and timeline). The registry has it at ``line_file``, which a store without the param reads too."""
 GROUND_SOURCES = ("line_file", "region")
 GROUND_DEFAULT = "line_file"
 GROUND_JOB = "ground.profile"
@@ -261,7 +261,7 @@ the source chosen and the line file's gaps: ``{"ref", "source", "line_missing": 
 
 
 def ground_source(ctx: Any, scope: str | None) -> str:
-    """The value of ``ground.source`` for ``scope`` (``line_file`` while the param is not registered); ``Invalid``
+    """The value of ``ground.source`` for ``scope`` (``line_file`` where no record holds it); ``Invalid``
     for any other value."""
     from region.core.errors import Invalid
 

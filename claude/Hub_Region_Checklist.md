@@ -139,10 +139,49 @@ Increment 2 (next, in order; spec section 11):
   CPU. Fixed: a file saved in the folder above the repo (the 3D artifacts tier's root) or beside the line files no
   longer shows in the pane, its history, the chip's count or its time; a folder two sources watch is looked at once
   per round.
-- [ ] I2.1 Close the loop: `ground.profile` from `region.ground`, the railsim adapter (`route.assemble`, `railsim.run`,
+- [x] I2.1 Close the loop: `ground.profile` from `region.ground`, the railsim adapter (`route.assemble`, `railsim.run`,
   `railsim.attribution`), the run-time band and table on the sheet. Gate: edit a Line 6 PVI, see the run time change
   within 10 s, Line 6 within 1 % of `tests/baseline/runtimes.json`.
-  State (24 Nov, built, not ticked: the parity half of the gate waits on Ben's rulings, below). Plan
+  **Ben's rulings (22 Dec 2026)**, on the four questions left open below: (1) the 1 % check on Line 6 is held on the
+  older design the baseline was recorded on; his current design is recorded too, as the reference from here on. (2)
+  Curves stay fitted to his drawn line until 2.1.14. (3) Each station's arrival within 1 % of its direction's trip
+  time (about 31 s), except Kyles Lane and Fort Mitchell forward, known differences caused by the fitted curves until
+  2.1.14. (4) The settings of plan section 5 go into `rules/registry.yaml` at the values used today, with the rule
+  names listed there; nothing in the results changes.
+  **Closed (22 Dec)** under those rulings:
+  - (1) and (3) `tests/railsim/test_parity.py`, on the older design: running -0.75 % / -0.95 %, trip -0.55 % /
+    -0.67 %; every station within 31.2 s forward and 31.1 s back (the next worst 28.1 s, South Fort Mitchell forward)
+    but Kyles Lane (35.8 s early) and Fort Mitchell (42.2 s early), each held within 1.2 s of that. The test fails if a
+    third station goes out, if one of the two drifts, or if one no longer needs its exception.
+  - (1) `tests/railsim/reference_2026-12-22.json`: the run times of Ben's design on main, all 16 Metro lines both ways,
+    with the files and settings they were made from; `tests/railsim/test_reference.py` holds the hub to them within
+    0.2 s (one step of the simulation) and names the files that changed when it fails. Refreshed on purpose with
+    `python -m tests.railsim.reference`. Line 6 there: 50.59 min forward, 50.34 min back, 31 stops.
+  - (4) 26 params and 11 rule ids (`tests/railsim/test_settings.py`). Before and after, all 460 outputs of 92 Metro runs
+    and their chains (16 lines at the present; 15 also in 1910, 1950, 1990, 2010 and 2030, CVG Express in 2030) have
+    equal hashes, as have 112 solves and ground samples; every run has a new key. Found on the way: read as the code
+    stood, the registered values would have replaced CVG Express's own (124 mph to 55, spirals 60 m to 20 m), so a line
+    config's own figure now stands over the registry's, and a param scoped to a line over both. `railsim.stop_short_m`
+    (fixed in railsim's code) and `railsim.background` (not built) are registered but nothing reads them yet; each says
+    so. The rules are `provisional` (they record the code; Ben ruled on names and values), but
+    `run.horizontal.fit_from_drawn_path`, which is ruling (2).
+  - The slow drags of the "Open" note below: the train stalls. Dropping a bend point that far makes 219 to 356 per mille
+    under the whole train; the Line 6 train can start on at most 157. railsim's `Simulator.run` then steps the train at
+    rest a million times (8 s a direction) and sets it down at the next stop, so the run answered late and with a time
+    that was too short (24.5 km: 2,179 s running forward against 2,201 s as saved). railsim is unchanged; the adapter
+    (`region/ext/railsim/standstill.py`) sees that the train can never move again and answers at once: "the train stalls
+    at 26+259 on 310 per mille toward Beechgrove (it can start on at most 157 there)". The four bend points answer in
+    0.17 to 0.30 s (90 m drops, the run alone; 7.9 to 15.5 s before), the 72 drags that get through in 0.61 s at most,
+    and every run that finishes is railsim's bit for bit (`tests/railsim/test_standstill.py`). A draft is 422 `stalled`;
+    a saved run fails with the sentence; the sheet shows it and drops it with the edit. On a live hub
+    (`runtime.spec.ts`, a 60 px drag at 26.0 km): 1.0 s from release to the sentence. The gate's 10 s is met there too.
+  - Checked a second time, apart from the build (22 Dec): 230 outputs of the 16 lines' chains, at the present and in six
+    other years (CVG Express in one), equal to those of the code before; the reference made again is the same file; 1,360 runs with
+    random grade edits on seven lines, four years and three rail conditions, both directions, are railsim's bit for
+    bit (898) or stall where railsim stands still for good (462). Added: a train that can only just start on a grade
+    is never called stalled (the tests passed with a guard 1.5 times too eager), and the engine's golden suites make
+    their report folder (four failed on a fresh checkout).
+  State (24 Nov, built, not ticked then: the parity half of the gate waited on Ben's rulings, above). Plan
   `claude/hub_maps/i21_plan.md`. Built: `ground.profile@1` (`region/ext/terrain`, the param `ground.source`, default
   `line_file` while unregistered, so every profiles output is as it was); `route.horizontal@1`, `route.assemble@1`,
   `railsim.run@1`, `railsim.attribution@1` and the draft run (`region/ext/railsim`, `POST
@@ -175,7 +214,7 @@ Increment 2 (next, in order; spec section 11):
   for the change in either direction, on a bend point with a station between its neighbours, dragged 30 px (release
   to the draft's trip time 0.8 to 1.5 s, save to the saved run 2.7 to 2.9 s). Open: a 60 px drag at some bend points
   (Line 6 at 24.5, 26.0, 26.2 and 28.7 km) makes the draft run itself take 9 to 20 s, all of it in railsim's
-  `Simulator.run`; the gate's 10 s is not met for those edits.
+  `Simulator.run`; the gate's 10 s is not met for those edits (closed 22 Dec, above).
   Review of the foreground (24 Nov, `tests/jobs/test_foreground_bounds.py`, each failing first): the dispatcher no
   longer picks again a queued job it handed to the background planner (it planned and handed it on in a loop until
   the planner got to it); a restore that takes the outbox back no longer leaves the background waiting for a seq that
@@ -226,9 +265,9 @@ Increment 2 (next, in order; spec section 11):
   +0.08 % (class geometry D3: the drawn path is up to 13 m off the KMZ near Kyles Lane). On Ben's records in main
   (G3) running -2.22 % / -2.41 %, trip -2.72 % / -2.84 %, because his saved profile removes Greenlee and Lytle Park
   (class design D2); with them restored, running -0.52 % / -0.82 %, trip -0.38 % / -0.58 %. All 16 Metro lines are
-  classed with nothing unexplained (`test_every_metro_line_is_explained`). Open, for Ben: (1) which design the 1 % is
-  held on (his records cannot meet it while the baseline predates his two removals; or refresh the capture on his
-  design); (2) the per-station tolerance (plan: 1 % of the trip, not 1 % of the station's own arrival); (3) whether
+  classed with nothing unexplained (`test_every_metro_line_is_explained`). Open then, for Ben (ruled 22 Dec,
+  above): (1) which design the 1 % is held on (his records cannot meet it while the baseline predates his two removals;
+  or refresh the capture on his design); (2) the per-station tolerance (plan: 1 % of the trip, not 1 % of the station's own arrival); (3) whether
   the hub's curves may stay fitted to the drawn path until 2.1.14 (Line 1 is -5.2 % on them, +0.6 % on the KMZ's);
   (4) register `ground.source`, `ground.sample_window_m` and the `railsim.*` params and `run.*` rule ids of plan
   section 5.
@@ -293,6 +332,8 @@ bridges reproduce the page's facts table from records.
   by R and spiral length; radii and speed limits derived. Options: (a) write it in the engine (standard formulas,
   a few hundred lines); (b) fit from the polyline first (railsim's `fit_horizontal` ported) and let Ben edit the
   fit; (c) LandXML import of alignments drawn in Civil 3D. Lean: (b) then (a): fit once, edit as geometry.
+  Ends the interim of I2.1: the rule `run.horizontal.fit_from_drawn_path` and the two known differences (Kyles Lane
+  and Fort Mitchell) in `tests/railsim/test_parity.py`.
 - [ ] 2.1.15 **Profile proposer** beside the solver, never overriding Ben. Options: (a) QP with OSQP (smooth, fast,
   needs convex cost); (b) LP/MIP with HiGHS (method choice as integers, slower); (c) dynamic programming over the
   grid (simple, handles any cost, coarse); (d) the current Regrade and Solve-crossings heuristics kept as they are.

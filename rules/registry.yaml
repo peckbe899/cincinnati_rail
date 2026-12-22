@@ -162,6 +162,32 @@ params:
   - {meaning: 'the river surface for every year of the region ground (30 ft on the Cincinnati gauge, about 0.9 m over normal pool)', path: literal.ground.river_level_all_years, source: 'claude/Hub_Region_Checklist.md:284; docs/sanborn/Relief_Maps_Log.md 10i.12', status: literal_in_code, unit: m, value: 139.62}
   - {meaning: two platforms on one line overlap, path: literal.platform_overlap, source: 'profiles.html:2101', status: literal_in_code, unit: m, value: centres closer than settings.platform}
   - {meaning: twin tubes under a street narrower than their footprint are noted from this length, path: literal.tube_street_note_len, source: 'profiles.html:1551', status: literal_in_code, unit: m, value: 50}
+  - {meaning: 'the ground the profiles read: line_file (the line files'' survey, the ground Ben''s designs were made on) or region (the ground model at the view''s year and timeline)', path: ground.source, source: 'region/ext/profiles/inputs.py:251 (GROUND_SOURCE)', status: recorded, unit: enum, value: line_file}
+  - {meaning: length of line the ground model is composed for at a time when a section's ground is sampled, path: ground.sample_window_m, source: 'region/ext/terrain/profile.py:32 (WINDOW_M)', status: recorded, unit: m, value: 1000}
+  - {meaning: share of the reference passenger load the train carries in a run, path: railsim.load_factor, source: 'railsim/metro.py:29 (DEFAULTS)', status: recorded, unit: ratio, value: 0.5}
+  - {meaning: 'rail in a run: dry, wet or leaf (scales the usable adhesion)', path: railsim.rail_condition, source: 'railsim/app.py:332', status: recorded, unit: enum, value: dry}
+  - {meaning: step of the track the train is simulated on, path: railsim.grid_m, source: 'railsim/app.py:173', status: recorded, unit: m, value: 2.0}
+  - {meaning: 'where a train stops: far_end (its head near the platform''s far end) or centred on the platform', path: railsim.stop_position, source: 'railsim/app.py:358', status: recorded, unit: enum, value: far_end}
+  - {meaning: 'the head stops this far short of the platform''s far end; fixed in railsim''s code, so a change here does nothing yet', path: railsim.stop_short_m, source: 'railsim/app.py:163 (_stops_for)', status: literal_in_code, unit: m, value: 5.0}
+  - {meaning: least dwell where a train reverses at a stub terminal inside its route, path: railsim.reversal_min_s, source: 'railsim/app.py:360', status: recorded, unit: s, value: 240}
+  - {meaning: timetable padding on the running time of every leg, path: railsim.padding.percent, source: 'railsim/metro.py:60 (DEFAULTS)', status: recorded, unit: percent, value: 3.0}
+  - {meaning: seconds of padding added before the last stop, path: railsim.padding.final_leg_s, source: 'railsim/metro.py:60 (DEFAULTS)', status: recorded, unit: s, value: 0}
+  - {meaning: line speed the curves are laid out for and the run's highest limit (CVG Express has its own in its line config), path: railsim.geometry.line_speed, source: 'railsim/metro.py:31 (DEFAULTS); configs/metro/cin_line_*.yaml', status: recorded, unit: mph, value: 55}
+  - {meaning: most cant installed in a curve, path: railsim.geometry.max_cant, source: 'railsim/metro.py:32 (DEFAULTS)', status: recorded, unit: in, value: 6.0}
+  - {meaning: cant deficiency a curve is designed for, path: railsim.geometry.design_cant_deficiency, source: 'railsim/metro.py:33 (DEFAULTS)', status: recorded, unit: in, value: 3.0}
+  - {meaning: shortest spiral of a fitted curve, path: railsim.geometry.min_spiral_m, source: 'railsim/metro.py:34 (DEFAULTS)', status: recorded, unit: m, value: 20.0}
+  - {meaning: shortest straight between two reverse curves of the fit (at least two seconds of running all the same), path: railsim.geometry.min_reverse_tangent_m, source: 'railsim/metro.py:35 (DEFAULTS)', status: recorded, unit: m, value: 30.0}
+  - {meaning: tightest radius the fit gives a curve, path: railsim.geometry.min_radius_m, source: 'railsim/metro.py:36 (DEFAULTS)', status: recorded, unit: m, value: 25.0}
+  - {meaning: how far a fitted curve may lie from the drawn corners it takes together, path: railsim.geometry.group_dev_tol_m, source: 'railsim/metro.py:37 (DEFAULTS)', status: recorded, unit: m, value: 10.0}
+  - {meaning: how far a fitted curve may pass from a single drawn corner, path: railsim.geometry.corner_offset_tol_m, source: 'railsim/metro.py:38 (DEFAULTS)', status: recorded, unit: m, value: 30.0}
+  - {meaning: drawn points within this of a straight are dropped before the fit, path: railsim.geometry.simplify_tol_m, source: 'railsim/app.py:82 (curve_design_from)', status: recorded, unit: m, value: 3.0}
+  - {meaning: cant deficiency a train runs at through a curve, path: railsim.speed.cant_deficiency, source: 'railsim/metro.py:41 (DEFAULTS)', status: recorded, unit: in, value: 3.0}
+  - {meaning: posted limits are rounded down to this, path: railsim.speed.increment, source: 'railsim/metro.py:42 (DEFAULTS)', status: recorded, unit: mph, value: 5}
+  - {meaning: a faster zone shorter than this between two slower ones takes the faster of their limits, path: railsim.speed.min_zone_m, source: 'railsim/metro.py:43 (DEFAULTS)', status: recorded, unit: m, value: 150}
+  - {meaning: highest rate of change of cant deficiency along a spiral, path: railsim.speed.max_deficiency_rate, source: 'railsim/metro.py:44 (DEFAULTS)', status: recorded, unit: mm/s, value: 55}
+  - {meaning: how far under the limit automatic driving runs where the era's signalling sets no margin (CBTC sets its own), path: railsim.driver.ato_margin, source: 'railsim/metro.py:70 (make_driver); railsim/operations.py:44', status: recorded, unit: mph, value: 2}
+  - {meaning: time step of the simulation, path: railsim.driver.dt_s, source: 'railsim/metro.py:78 (make_driver)', status: recorded, unit: s, value: 0.2}
+  - {meaning: 'run every Metro route in the background when nothing else is asked (priority 7); not built, so nothing reads it yet', path: railsim.background, source: claude/hub_maps/i21_plan.md 1.7 and 5, status: recorded, unit: bool, value: false}
 rules:
   - id: geometry.method.per_stretch
     domain: geometry
@@ -2654,6 +2680,56 @@ rules:
     history:
     - 2026-10-26 W 8th and Horne up to 5 m, Findlay +2.0, Bank -2.0
     notes: ''
+  - id: ground.source.declared
+    domain: ground
+    text: 'The profiles read one declared ground: the line file''s survey or the ground model at the view''s year and
+      timeline. The other fills the samples it lacks, and the input says which ground it is and how many were filled.'
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; region/ext/profiles/inputs.py
+        (ground_source, ground_plan)
+    decision: null
+    rank: null
+    params:
+    - ground.source
+    applies_to:
+    - metro
+    - tri
+    flags: []
+    tests:
+    - tests/profiles/test_ground_source.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule.
+  - id: ground.profile.by_year
+    domain: ground
+    text: A section's ground from the ground model is sampled along its drawn path at the view's year and timeline;
+      a view at the present is the year of the ground model's present.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; region/ext/terrain/jobs.py
+        (ground.profile)
+    decision: null
+    rank: null
+    params:
+    - ground.sample_window_m
+    applies_to:
+    - metro
+    - tri
+    flags: []
+    tests:
+    - tests/terrain/test_ground_profile.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule. The present is 2026 (region/ground/layers.py PRESENT).
   - id: river.sunk_box.roof_band
     domain: river
     text: 'Under a river the sunk box roof sits from the sink depth below the bed to the rise height above it: the upper
@@ -3553,3 +3629,228 @@ rules:
     history:
     - '2026-10-31'
     notes: Ben's words are about the issue list's look; 'Profile set' was the fix.
+  - id: run.station.removed_leaves_service
+    domain: run
+    text: A station removed on the profile leaves the run; a line's two terminals stay stops even when removed.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; region/ext/railsim/assemble.py
+        (stops_of)
+    decision: null
+    rank: null
+    params: []
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_parity.py::test_g3_bens_records_differ_by_his_design_only
+    - tests/railsim/test_draft.py::test_a_station_left_out_of_the_draft_leaves_the_run
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule.
+  - id: run.station.slide_moves_stop
+    domain: run
+    text: A platform slid along the line on the profile moves its stop in the run by the slide.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; region/ext/railsim/jobs.py
+        (RouteAssemble.plan)
+    decision: null
+    rank: null
+    params:
+    - literal.SLIDE_M
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_parity.py::test_g2_station_centres_are_the_kmz_placemarks_but_for_the_d4_stations
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule.
+  - id: run.stop.far_end_marker
+    domain: run
+    text: The head of the train stops at the platform's far end, short of it by railsim.stop_short_m where the platform
+      is longer than the train by a margin. On a platform shorter than the train the train stands centred. The head
+      never passes the end of the track.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; railsim/app.py:141-169
+        (_stops_for)
+    decision: null
+    rank: null
+    params:
+    - railsim.stop_position
+    - railsim.stop_short_m
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_adapter.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule. The margin (10 m) and the 3 m kept off the end of the track are fixed in the code.
+  - id: run.curve.speed_from_radius_cant_spiral
+    domain: run
+    text: 'A curve''s limit comes from its radius, cant, spiral and turn: the speed at the running cant deficiency,
+      held down where a short spiral makes the deficiency change too fast. It is rounded down to the increment, and
+      a short faster zone between two slower ones takes the faster of their limits.'
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; railsim/speed.py:73-179
+    decision: null
+    rank: null
+    params:
+    - railsim.geometry.line_speed
+    - railsim.speed.cant_deficiency
+    - railsim.speed.increment
+    - railsim.speed.min_zone_m
+    - railsim.speed.max_deficiency_rate
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_adapter.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule. In the cab signal era the limits are the signal codes instead of the increment.
+  - id: run.tunnel.drag_by_structure
+    domain: run
+    text: Cut and cover, shield, deep tube and sunk box run with the train's tunnel drag; elevated, at grade and trough
+      run in the open.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; region/ext/railsim/assemble.py;
+        railsim/metro_profile.py:48 (TUNNEL_STRUCTURES)
+    decision: null
+    rank: null
+    params: []
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_draft.py::test_the_drafts_own_types_are_run
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule.
+  - id: run.padding.uniform_percent
+    domain: run
+    text: Scheduled time is the running time plus the padding percent on every leg, plus the final leg's seconds before
+      the last stop.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; railsim/app.py:187-207
+        (apply_padding)
+    decision: null
+    rank: null
+    params:
+    - railsim.padding.percent
+    - railsim.padding.final_leg_s
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_adapter.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule.
+  - id: run.dwell.door_cycle_by_class
+    domain: run
+    text: The dwell at a station is the whole door cycle for its class of station and the era's signalling and doors,
+      with the platform doors' extra time where it has them; a dwell set for the station stands instead.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; railsim/dwell.py
+        (MetroDwell); railsim/metro.py:96-114
+    decision: null
+    rank: null
+    params: []
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_adapter.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule. The classes, eras and door times are in configs/metro and data/operations until they are records
+      (I2.4).
+  - id: run.era.by_year
+    domain: run
+    text: The operating era that covers the view's year sets the signalling, driving and dwell. The train is the fleet's
+      latest entry at or before that year unless the line names one.
+    status: provisional
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Yes, add them
+      source: Ben's answer of 22 December 2026 on the run-time settings; claude/hub_maps/i21_plan.md section 5; region/ext/railsim/legacy.py
+        (era_of)
+    decision: null
+    rank: null
+    params: []
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_jobs.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: Records what the code does. Ben's ruling covers the names and the values as they are today, not a review
+      of the rule.
+  - id: run.horizontal.fit_from_drawn_path
+    domain: run
+    text: Until the horizontal alignment is designed, the curves of a run are fitted to the section's drawn path.
+    status: ratified
+    ruling:
+      date: 2026-12-22
+      by: Ben
+      words: Fit to my drawn line
+      source: Ben's answer of 22 December 2026 on where trains slow down; region/ext/railsim/horizontal.py
+    decision: null
+    rank: null
+    params:
+    - railsim.geometry.line_speed
+    - railsim.geometry.max_cant
+    - railsim.geometry.design_cant_deficiency
+    - railsim.geometry.min_spiral_m
+    - railsim.geometry.min_reverse_tangent_m
+    - railsim.geometry.min_radius_m
+    - railsim.geometry.group_dev_tol_m
+    - railsim.geometry.corner_offset_tol_m
+    - railsim.geometry.simplify_tol_m
+    applies_to:
+    - metro
+    flags: []
+    tests:
+    - tests/railsim/test_parity.py
+    history:
+    - 2026-12-22 registered as the code has it
+    notes: 'Interim, until checklist 2.1.14. The fit differs from the old map file: Line 1 runs about 5 percent faster
+      on it.'

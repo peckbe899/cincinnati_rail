@@ -3,6 +3,9 @@
 // down and pointer up; Ctrl+Z goes back to the saved numbers with no new run; after a save the saved run arrives
 // over SSE and equals the draft; an idle sheet then makes no requests.
 //
+// The second test is the open item of that gate: a 60 px drag at a bend point can make a grade the train cannot climb.
+// railsim's simulator spent 9 to 20 s on such an edit; the hub now says where the train stalls, within the same 10 s.
+//
 // It reads the band through the canvas's marks() hook: one {kind: "run", dir, trip_s, running_s, draft} per
 // direction drawn. A train holding its cruising speed may not feel a change of grade, so one direction's time can
 // stay as it was: the change is looked for in either direction, on a bend point with a station between its
@@ -78,7 +81,7 @@ test("Line 6: a bend point drag's run time on the band within 10 s, never during
   // a bend point drawn clear of every station bar (a press on a bar would drag the station), dragged down 30 px. Of
   // those, one whose stretch between its neighbouring bend points holds a station: both trains start from a stop
   // there under full traction, where a change of grade always changes the time (a train holding its cruising speed
-  // may not feel it). A drag of 60 px there made grades steep enough for one draft run to take 9 to 20 s.
+  // may not feel it). A drag of 60 px there can make a grade the train cannot climb (the next test).
   const drawn = (await marks(page)) as (Mark & {
     hidden?: boolean;
     x0?: number;
@@ -212,4 +215,50 @@ test("Line 6: a bend point drag's run time on the band within 10 s, never during
   page.off("request", onQuiet);
   page.off("request", onReq);
   expect(quiet).toEqual([]);
+});
+
+test("Line 6: a drag to a grade the train cannot climb says where it stalls within 10 s; undo clears it", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  const layer = await scenario(request, "stall");
+  const sid = await sectionOf(request, "Line_6");
+  const prof = await profileOf(request, sid, layer);
+  await openApp(page, `layer=${encodeURIComponent(layer)}&tl=canon&sel=profile:${prof.id}`);
+  await expect.poll(async () => (await runOf(page))?.trip_s ?? 0, { timeout: 150_000 }).toBeGreaterThan(0);
+  const saved = (await tripsOf(page)) as { fwd: number; back: number };
+  await expect
+    .poll(async () => Number((await page.getByTestId("solve-info").getAttribute("data-full-rev")) ?? 0), {
+      timeout: 60_000,
+    })
+    .toBeGreaterThan(0);
+  const canvas = page.getByTestId("sheet-canvas");
+  await canvas.focus();
+  await page.keyboard.press("f");
+  await page.waitForTimeout(600);
+  const mk = (await marks(page)).find((m) => m.kind === "pvi" && Math.abs(m.c - 26_027) < 5);
+  expect(mk, "Line 6's bend point at 26.0 km").toBeTruthy();
+  const box = await canvas.boundingBox();
+  const x = (box?.x ?? 0) + (mk?.x ?? 0);
+  const y = (box?.y ?? 0) + (mk?.y ?? 0);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 60; i++) await page.mouse.move(x, y + i);
+  const up = Date.now();
+  await page.mouse.up();
+  const card = page.getByTestId("run-table");
+  await expect(card).toContainText(
+    /no run time for this edit: the train stalls at \d+\+\d{3} on \d+ per mille toward /,
+    {
+      timeout: 10_000,
+    },
+  );
+  console.log(`release to the sentence: ${Date.now() - up} ms: ${await card.locator(".rt-error").textContent()}`);
+  // the times on the band are the saved run's, not a draft's
+  const shown = (await tripsOf(page)) as { fwd: number; back: number; draft: boolean };
+  expect(shown).toEqual({ fwd: saved.fwd, back: saved.back, draft: false });
+  await canvas.focus();
+  await page.keyboard.press("Control+z");
+  await expect(card).not.toContainText("no run time");
 });

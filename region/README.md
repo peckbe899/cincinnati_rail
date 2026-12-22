@@ -80,7 +80,7 @@ added 193 packages, and audited 196 packages in 13s
       created C:\Users\<you>\AppData\Local\CincinnatiRail\hub\region.db at schema 2
 [5/6] imports  the first imports
   importer       layer               created   updated unchanged   deleted conflicts
-  registry       import:registry         300         0         0         0         0
+  registry       import:registry         337         0         0         0         0
   profile_lines  import:profiles        1421         0         0         0         0
   old_hub        legacy:old_hub          475       449         3         0         0
 [6/6] doctor   crhub doctor
@@ -90,7 +90,8 @@ added 193 packages, and audited 196 packages in 13s
 crhub setup: done. Start the hub with crhub (or crhub serve).
 ```
 
-The counts are the ones CI's Windows runner printed for this branch; the `old_hub` row follows what your `hub\seed`
+The counts are the ones CI's Windows runner printed for this branch (the registry row was 300 then; it has 337
+records since 22 December 2026); the `old_hub` row follows what your `hub\seed`
 holds, so it can differ a little. If the repo is inside OneDrive, doctor counts one warning (`repo`): that is not a
 failure. The first setup applies the imports. A later `.\crhub setup` applies nothing: it makes a dry run of each
 import and prints `(dry run)` beside its counts, and, when something would change, the command that applies it
@@ -304,10 +305,25 @@ each restriction only while it is open), the sources in plain words, and Export 
   line ask for its run, the hub works it out once.
 - The run reads only the hub's records and the files in the repo: the line config (`configs\metro`), the eras
   (`data\operations`) and the trains (`data\rollingstock`). No KMZ, no network, nothing is written.
-- The curves are fitted to the line's drawn path for now (no horizontal alignment of its own yet), so run times
-  differ from railsim's own KMZ runs by the curves: on Line 6 under 1 % on the trip, up to about 40 s at a station.
-- `ground.source` (not registered yet: `line_file`) picks the ground the profiles read: the line file's, or the
-  ground model's (`region`) for the view's year. The station panel's ground row and the run's sources say which.
+- **A grade the train cannot climb** gives no run time but a sentence, within a second or two of the drag: "no run
+  time for this edit: the train stalls at 26+259 on 310 per mille toward Beechgrove (it can start on at most 157
+  there)". The place is the train's front, the grade the mean one under the whole train. The saved run's times stay on
+  the band meanwhile; ease the grade or undo, and the times come back. Saved like that, the line has no new run and the
+  sentence starts with "no run time:".
+- The curves are fitted to the line's drawn path until horizontal alignment is designed (Ben, 22 Dec 2026), so run
+  times differ from railsim's own KMZ runs by the curves: on Line 6 under 1 % on the trip, and up to 42 s at a station
+  (Kyles Lane and Fort Mitchell; every other station is within 31 s).
+- `ground.source` (`line_file`) picks the ground the profiles read: the line file's, or the ground model's (`region`)
+  for the view's year. The station panel's ground row and the run's sources say which.
+- The run's **settings** (load, line speed, cant, padding, the time step and so on) are `railsim.*` params in
+  `rules\registry.yaml`, at the values railsim had in its code. A changed value reaches every line but one that has a
+  figure of its own in its line config (CVG Express: 124 mph and its own spirals). `railsim.stop_short_m` and
+  `railsim.background` are listed there but do nothing yet, and say so.
+- **The run times of your current design are recorded** in `tests\railsim\reference_2026-12-22.json`, all 16 Metro
+  lines both ways, and a test holds the hub to them within 0.2 s. When you have changed a design or a setting on
+  purpose that test fails and names the files that changed; refresh the record with
+  `.venv\Scripts\python -m tests.railsim.reference`, which prints each line's change, and commit the new file. The older
+  record (`tests/baseline/runtimes.json`) is never refreshed: Line 6 is held to 1 % of it on the design it was made on.
 
 ## Commands
 

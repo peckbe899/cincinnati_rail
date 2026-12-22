@@ -209,6 +209,21 @@ const OK_STATES = new Set(["hit", "ok", "done"]);
 
 const message = (e: unknown): string => String((e as Error)?.message ?? e);
 
+/** The hub's sentence for a design the train cannot climb (code "stalled"; region/ext/railsim/standstill.py). */
+const STALLS = "the train stalls at ";
+
+/** A failed run's error in words: the last line of what the job left (a traceback), without the error class's name.
+ * A train that stalls is an answer about the design, so its sentence stands as it is. */
+export function runFailure(error: unknown): string {
+  const last =
+    String(error ?? "")
+      .trim()
+      .split("\n")
+      .pop() ?? "";
+  const text = last.replace(/^[A-Za-z_][\w.]*: /, "").trim();
+  return text.startsWith(STALLS) ? `no run time: ${text}` : `the run failed: ${text || "see the job log"}`;
+}
+
 export class Runs {
   saved: Run | null = null;
   draft: Run | null = null;
@@ -222,6 +237,8 @@ export class Runs {
   private jobOn = false;
   private draftOn = false;
   private error: string | null = null;
+  /** The error is about the unsaved edit (a draft the train cannot climb): it goes when the edit does. */
+  private ofEdit = false;
   private note: string | null = null;
   private none: string | null = null;
   private lastEditAt = Number.NEGATIVE_INFINITY;
@@ -275,6 +292,11 @@ export class Runs {
     };
   }
 
+  private setError(text: string | null, ofEdit = false): void {
+    this.error = text;
+    this.ofEdit = ofEdit && text !== null;
+  }
+
   private changed(): void {
     this.o.onChange();
   }
@@ -291,7 +313,8 @@ export class Runs {
     this.target = t;
     this.focused = focused;
     this.saved = this.draft = this.attribution = null;
-    this.error = this.note = this.none = null;
+    this.setError(null);
+    this.note = this.none = null;
     this.jobOn = this.draftOn = false;
     void this.ask();
   }
@@ -335,7 +358,7 @@ export class Runs {
     } catch (e) {
       if (gen !== this.gen) return;
       if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 409) this.none = message(e);
-      else this.error = `run times unavailable: ${message(e)}`;
+      else this.setError(`run times unavailable: ${message(e)}`);
       this.changed();
     }
   }
@@ -344,10 +367,11 @@ export class Runs {
     const t = this.target;
     if (!t || this.loading === key) return;
     if (this.saved?.key === key) {
-      // the same run again (an early cutoff, a re-save): nothing to read, and nothing is on its way
-      if (!older && this.jobOn) {
+      // the same run again (an early cutoff, a re-save, a design put back): nothing to read, and nothing is on its way
+      if (!older && (this.jobOn || (this.error !== null && !this.ofEdit))) {
         this.jobOn = false;
         this.note = null;
+        if (!this.ofEdit) this.error = null;
         this.changed();
       }
       return;
@@ -360,7 +384,7 @@ export class Runs {
       if (gen !== this.gen) return;
       if (meta.status === "error") {
         this.jobOn = false;
-        this.error = `the run failed: ${String((meta as { error?: unknown }).error ?? "see the job log")}`;
+        this.setError(runFailure((meta as { error?: unknown }).error));
         this.changed();
         return;
       }
@@ -378,14 +402,14 @@ export class Runs {
       this.saved = runFromResult(key, run, arrays, false);
       if (!older) {
         this.jobOn = false;
-        this.error = null;
+        if (!this.ofEdit) this.error = null;
       }
       // a saved draft gives way to the saved run of the new records
       if (this.hold !== null && key !== this.hold) this.dropDraft();
       this.changed();
     } catch (e) {
       if (gen !== this.gen) return;
-      this.error = `run result unavailable: ${message(e)}`;
+      this.setError(`run result unavailable: ${message(e)}`);
       this.changed();
     } finally {
       if (this.loading === key) this.loading = null;
@@ -451,7 +475,7 @@ export class Runs {
       } else if (d.state === "failed") {
         this.jobOn = false;
         this.note = null;
-        this.error = `the run failed: ${d.msg || "see the job log"}`;
+        this.setError(runFailure(d.error || d.msg));
       } else if (d.state === "cancelled" || d.state === "done") {
         // done: the result event follows with the key (read by load); the mark goes either way
         this.jobOn = false;
@@ -483,6 +507,10 @@ export class Runs {
    * run shows once it is clear the draft was not saved (a save keeps the draft until its run arrives). */
   clean(): void {
     this.edited();
+    if (this.ofEdit) {
+      this.setError(null);
+      this.changed();
+    }
     if (!this.draft || this.hold !== null) return;
     this.dropTimer = setTimeout(() => {
       this.dropTimer = null;
@@ -578,15 +606,19 @@ export class Runs {
       );
       if (ac !== this.ac || gen !== this.gen) return;
       this.draft = runFromDraft(out);
-      this.error = null;
+      this.setError(null);
       this.note = null;
     } catch (e) {
       if (ac !== this.ac || gen !== this.gen || (e as Error)?.name === "AbortError") return;
       if (e instanceof ApiError && e.code === "pending") {
         this.waiting = x;
         this.note = "draft waiting for the route's alignment";
+      } else if (e instanceof ApiError && e.code === "stalled") {
+        // the train cannot climb this edit: no draft times, an earlier draft's least of all
+        this.draft = null;
+        this.setError(`no run time for this edit: ${message(e)}`, true);
       } else if (!(e instanceof ApiError && e.code === "superseded")) {
-        this.error = `the draft run failed: ${message(e)}`;
+        this.setError(`the draft run failed: ${message(e)}`);
       }
     } finally {
       if (ac === this.ac) {

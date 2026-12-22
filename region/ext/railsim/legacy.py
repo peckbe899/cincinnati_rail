@@ -14,8 +14,14 @@ jobs take:
 blocks that reach a KMZ, a DEM or the network dropped (``kmz``, ``track``, ``profile``), so nothing downstream can.
 Each file is read through ``ctx.file`` (its sha256 enters the key) and parsed here; ``run`` gets plain dicts.
 
-A param that is not registered yet (``railsim.*``) raises ``NotFound`` and records no dependency; its value then
-comes from the file this module already read, so the key still names what was read (section 5 of the plan).
+**The ``railsim.*`` params** (registered 22 Dec 2026 at the values the code used, section 5 of the plan) stand where
+railsim's program defaults stood (``Setting``, ``apply_params``). A figure a line's own config or its era sets apart
+from that default is that line's: the registry's value, which speaks for every line, does not replace it (CVG
+Express is laid out for 124 mph with longer spirals; the fourteen numbered lines and 2b write the default out, so
+they follow the registry). A param scoped to the route (or its section) is Ben's word on that line and wins over
+both (one equal to the registry's value cannot be told from it: change the line config then). A param no record holds
+raises ``NotFound`` and records no dependency; its value then comes from the file this module already read, so the key
+still names what was read.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ from __future__ import annotations
 import copy
 import threading
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -112,17 +119,101 @@ def merged_config(user: Mapping[str, Any], era: Mapping[str, Any] | None) -> dic
     return cfg
 
 
-def _param(ctx: Any, path: str, scope: str | None, fallback: Any) -> Any:
+@dataclass(frozen=True)
+class Setting:
+    """One ``railsim.*`` param: where railsim's config holds it (``block`` None is the top level) and railsim's own
+    default, which a config that says nothing runs at."""
+
+    path: str
+    block: str | None
+    key: str
+    default: float | str
+
+
+GEOMETRY = (
+    Setting("railsim.geometry.line_speed", "geometry", "line_speed_mph", 55),
+    Setting("railsim.geometry.max_cant", "geometry", "max_cant_in", 6.0),
+    Setting("railsim.geometry.design_cant_deficiency", "geometry", "design_cant_deficiency_in", 3.0),
+    Setting("railsim.geometry.min_spiral_m", "geometry", "min_spiral_m", 20.0),
+    Setting("railsim.geometry.min_reverse_tangent_m", "geometry", "min_reverse_tangent_m", 30.0),
+    Setting("railsim.geometry.min_radius_m", "geometry", "min_radius_m", 25.0),
+    Setting("railsim.geometry.group_dev_tol_m", "geometry", "group_dev_tol_m", 10.0),
+    Setting("railsim.geometry.corner_offset_tol_m", "geometry", "corner_offset_tol_m", 30.0),
+    Setting("railsim.geometry.simplify_tol_m", "geometry", "simplify_tol_m", 3.0),
+)
+"""What the horizontal fit is laid out for. The run reads the line speed too (the limit off the curves)."""
+RUN = (
+    Setting("railsim.speed.cant_deficiency", "speed", "cant_deficiency_in", 3.0),
+    Setting("railsim.speed.increment", "speed", "increment_mph", 5),
+    Setting("railsim.speed.min_zone_m", "speed", "min_zone_m", 150.0),
+    Setting("railsim.speed.max_deficiency_rate", "speed", "max_deficiency_rate_mm_s", 55.0),
+    Setting("railsim.padding.percent", "padding", "percent", 3.0),
+    Setting("railsim.padding.final_leg_s", "padding", "final_leg_s", 0.0),
+    Setting("railsim.driver.dt_s", "driver", "dt", 0.2),
+)
+ATO_MARGIN = Setting("railsim.driver.ato_margin", "driver", "ato_margin_mph", 2.0)
+OPTIONS = {
+    "load_factor": Setting("railsim.load_factor", None, "load_factor", 0.5),
+    "rail_condition": Setting("railsim.rail_condition", None, "rail_condition", "dry"),
+    "grid_m": Setting("railsim.grid_m", None, "grid_m", 2.0),
+    "stop_position": Setting("railsim.stop_position", "stations", "stop_position", "far_end"),
+    "reversal_min_s": Setting("railsim.reversal_min_s", "stations", "reversal_min_s", 240.0),
+}
+"""The run options (``RunSettings.options``), by name."""
+
+
+def setting(ctx: Any, s: Setting, scope: str | None, cfg: Mapping[str, Any]) -> Any:
+    """The value of one param for ``scope`` over a merged config (see the module doc): the param scoped to the line,
+    else the config's own figure where it is not railsim's default, else the registry's, else the config's or the
+    default. The config's own object comes back where the two are equal, so a registered default changes nothing."""
+    block = cfg if s.block is None else (cfg.get(s.block) or {})
+    now = block.get(s.key, s.default)
     try:
-        return ctx.param(path, scope)
+        value = ctx.param(s.path, scope)
     except NotFound:
-        return fallback
+        return now
+    if value != now and now != s.default:
+        if scope is None:
+            return now
+        try:
+            for_all = ctx.param(s.path, None)
+        except NotFound:
+            return value
+        if value == for_all:
+            return now
+    return now if value == now else value
+
+
+def apply_params(ctx: Any, cfg: dict[str, Any], settings: tuple[Setting, ...], scope: str | None) -> dict[str, Any]:
+    """``cfg`` with each setting's value written in where it differs from what the config runs at (``setting``)."""
+    for s in settings:
+        assert s.block is not None
+        block = dict(cfg.get(s.block) or {})
+        value = setting(ctx, s, scope, cfg)
+        if value != block.get(s.key, s.default):
+            block[s.key] = float(value)
+            cfg[s.block] = block
+    return cfg
+
+
+def _ato_margin(ctx: Any, cfg: dict[str, Any], scope: str | None) -> dict[str, Any]:
+    """The ATO's margin under the limit, where neither the config nor the era's signalling sets one (railsim's CBTC,
+    ETCS and SACEM presets do; manual driving has a margin of its own)."""
+    from railsim.operations import SIGNALLING
+
+    driver = cfg.get("driver") or {}
+    system = (cfg.get("signalling") or {}).get("system", "none")
+    if driver.get("mode", "ato") != "ato" or "speed_margin_kmh" in SIGNALLING.get(system, {}):
+        return cfg
+    if any(k.startswith("ato_margin") and k != ATO_MARGIN.key for k in driver):
+        return cfg
+    return apply_params(ctx, cfg, (ATO_MARGIN,), scope)
 
 
 def run_settings(ctx: Any, route: Mapping[str, Any], year: int | None) -> dict[str, Any]:
     """Everything ``railsim.run`` takes besides the RouteInput: the merged config, the era, the train (its rolling
     stock entry) and the run options, from the line config, the era file and the rolling stock (all through
-    ``ctx.file``) and the ``railsim.*`` params where Ben has registered them."""
+    ``ctx.file``) and the ``railsim.*`` params (``setting``)."""
     rd = route.get("data") or {}
     rid = route.get("id")
     stem, user = line_config(ctx, str(rd.get("key")))
@@ -147,18 +238,16 @@ def run_settings(ctx: Any, route: Mapping[str, Any], year: int | None) -> dict[s
     library = read_yaml(ctx.file(ROLLING_STOCK))
     if not isinstance(library, dict) or not isinstance(library.get(key), dict):
         raise Invalid(f"{stem}: train {key!r} is not in {ROLLING_STOCK}")
-    st = cfg.get("stations") or {}
-    options = {
-        "load_factor": float(_param(ctx, "railsim.load_factor", rid, cfg.get("load_factor", 0.5))),
-        "rail_condition": str(_param(ctx, "railsim.rail_condition", rid, cfg.get("rail_condition", "dry"))),
-        "grid_m": float(_param(ctx, "railsim.grid_m", rid, 2.0)),
-        "stop_position": str(_param(ctx, "railsim.stop_position", rid, st.get("stop_position", "far_end"))),
-        "reversal_min_s": float(_param(ctx, "railsim.reversal_min_s", rid, st.get("reversal_min_s", 240.0))),
-    }
+    cfg = _ato_margin(ctx, apply_params(ctx, cfg, (*GEOMETRY, *RUN), rid), rid)
+    options: dict[str, Any] = {k: setting(ctx, s, rid, cfg) for k, s in OPTIONS.items()}
+    for k, v in options.items():
+        options[k] = str(v) if k in ("rail_condition", "stop_position") else float(v)
     pad = dict(cfg.get("padding") or {})
-    pad["percent"] = float(_param(ctx, "railsim.padding.percent", rid, pad.get("percent", 0.0)))
-    pad["final_leg_s"] = float(_param(ctx, "railsim.padding.final_leg_s", rid, pad.get("final_leg_s", 0.0)))
-    cfg["padding"] = pad
+    cfg["padding"] = {
+        **pad,
+        "percent": float(pad.get("percent", 0.0)),
+        "final_leg_s": float(pad.get("final_leg_s", 0.0)),
+    }
     sources = {
         "config": CONFIG.format(stem=stem).replace("repo://", ""),
         "train": ROLLING_STOCK.replace("repo://", ""),
@@ -187,30 +276,15 @@ def run_settings(ctx: Any, route: Mapping[str, Any], year: int | None) -> dict[s
     }
 
 
-def geometry_config(ctx: Any, route_key: str) -> dict[str, Any]:
+def geometry_config(ctx: Any, route_key: str, scope: str | None = None) -> dict[str, Any]:
     """The geometry block the horizontal fit reads: metro defaults < the line config's ``geometry``, with the
-    ``railsim.geometry.*`` params where registered. The eras never overlay geometry, so the fit has no year."""
+    ``railsim.geometry.*`` params for ``scope``, the route (``setting``). The eras never overlay geometry, so the fit
+    has no year."""
     from railsim import app, metro
 
     _stem, user = line_config(ctx, route_key)
     g = app.deep_merge(metro.DEFAULTS["geometry"], dict(user.get("geometry") or {}))
-    for name in (
-        "min_spiral_m",
-        "min_reverse_tangent_m",
-        "min_radius_m",
-        "group_dev_tol_m",
-        "corner_offset_tol_m",
-        "simplify_tol_m",
-    ):
-        try:
-            g[name] = float(ctx.param(f"railsim.geometry.{name[:-2]}_m", None))
-        except NotFound:
-            pass
-    try:
-        g = app.deep_merge(g, {"line_speed_mph": float(ctx.param("railsim.geometry.line_speed", None))})
-    except NotFound:
-        pass
-    return g
+    return dict(apply_params(ctx, {"geometry": g}, GEOMETRY, scope)["geometry"])
 
 
 def station_info(cfg: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -222,7 +296,12 @@ def station_info(cfg: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]
 __all__ = [
     "CONFIG",
     "DROPPED",
+    "GEOMETRY",
+    "OPTIONS",
     "ROLLING_STOCK",
+    "RUN",
+    "Setting",
+    "apply_params",
     "config_stem",
     "era_of",
     "geometry_config",
@@ -230,5 +309,6 @@ __all__ = [
     "merged_config",
     "read_yaml",
     "run_settings",
+    "setting",
     "station_info",
 ]

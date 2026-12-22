@@ -215,6 +215,33 @@ def within(cmp: dict[str, Any], tol: float = TOL) -> bool:
     return times_within(cmp, tol) and stations_within(cmp, tol)
 
 
+def arrival_problems(
+    cmp: dict[str, Any], known: dict[tuple[int, str], tuple[float, float]], tol: float = TOL
+) -> list[str]:
+    """What breaks the rule on arrivals, a sentence each: every station within ``tol`` of its direction's trip time,
+    but for the ``known`` ones, ``{(dir, station): (low, high)}`` in seconds against the baseline. A known station
+    must stay between its bounds, and must still be past the tolerance: one that is inside it is no exception."""
+    out = []
+    seen = set()
+    for d in cmp["directions"]:
+        limit = tol * d["trip_s"]
+        for s in d["stations"]:
+            k, diff = (d["dir"], s["name"]), s["diff_s"]
+            if k not in known:
+                if abs(diff) > limit:
+                    out.append(f"{s['name']} ({k[0]:+d}) is {diff:+.1f} s, over {limit:.1f} s")
+                continue
+            seen.add(k)
+            low, high = known[k]
+            if not low <= diff <= high:
+                out.append(f"{s['name']} ({k[0]:+d}) is {diff:+.1f} s, outside its known {low:+.1f} to {high:+.1f} s")
+            if abs(diff) <= limit:
+                out.append(f"{s['name']} ({k[0]:+d}) is {diff:+.1f} s, inside {limit:.1f} s: take it off the list")
+    return out + [
+        f"{name} ({d:+d}) is a known difference but not a stop of the run" for d, name in sorted({*known} - seen)
+    ]
+
+
 def _reversed(meta: dict[str, Any], legacy: Any) -> bool:
     """Whether the hub's chainage runs against the legacy route's (the KMZ route starts at the hub's far end)."""
     legacy_s = {st.name: float(st.s) for st in legacy.stations}
@@ -352,6 +379,7 @@ def decompose(
 __all__ = [
     "STEMS",
     "TOL",
+    "arrival_problems",
     "compare",
     "decompose",
     "legacy_route",

@@ -1,12 +1,15 @@
-"""The gate (I2.1): Line 6 against ``tests/baseline/runtimes.json`` (``cin_line_6``), both directions, running and
-trip times and every station's arrival, from the hub's records through the whole job chain (plan section 3).
+"""The gate (I2.1), as Ben ruled it on 22 December 2026: Line 6 against ``tests/baseline/runtimes.json``
+(``cin_line_6``), both directions, running and trip times and every station's arrival, from the hub's records through
+the whole job chain (plan section 3).
 
 - G2: the hub's Line 6 records in a scenario whose profile is the baseline's own design (the doc the baseline was
-  captured on, ``data/profile/alignments/Line_6.json``). Running and trip times within 1 % in both directions.
-  Every station's arrival within 1 % of its direction's trip time once the KMZ's curves are laid on the same
-  RouteInput: what the hub's own curves add on top is class ``geometry`` (D3: the drawn path the hub fits differs
-  from the KMZ railsim fitted by up to 13 m near Kyles Lane, so a 51 m curve there is 85 m on the hub). Nothing is
-  left unexplained.
+  captured on, ``data/profile/alignments/Line_6.json``; ruling 1: the 1 % is held on that older design, and his
+  current one is recorded beside it, ``test_reference.py``). Running and trip times within 1 % in both directions.
+  Every station's arrival within 1 % of its direction's trip time (about 31 s; ruling 3) but for the two of
+  ``KNOWN_DIFFERENCES``, Kyles Lane and Fort Mitchell forward. They come from the curves, which stay fitted to Ben's
+  drawn line until 2.1.14 (ruling 2): class ``geometry`` (D3: the drawn path differs from the KMZ railsim fitted by up
+  to 13 m near Kyles Lane, so a 51 m curve there is 85 m on the hub), and with the KMZ's curves laid on the same
+  RouteInput every station is inside. Nothing is left unexplained.
 - G3: Ben's records in main differ from the baseline by his design (D1: his saved profile; D2: Greenlee and Lytle
   Park removed). With his two removed stations restored, the run is explained the same way.
 
@@ -28,9 +31,16 @@ from tests.railsim.conftest import Chain, baseline_profile, put_profile, route_o
 
 TOL = P.TOL
 STEM = "cin_line_6"
-HUB_STATION_BOUND = 0.02
-"""The worst station on the hub's own curves, as a share of the trip time: measured 1.35 % (42.2 s at Fort Mitchell,
-forward). Pinned so a change that moves it shows; the excess over 1 % is D3 (``test_g2_..._kmz_curves``)."""
+KNOWN_DIFFERENCES = {
+    (1, "Kyles Lane"): (-37.0, -34.6),
+    (1, "Fort Mitchell"): (-43.4, -41.0),
+}
+"""Ben's ruling 3 of 22 December 2026: the two stations that may be past 1 % of the trip (31.2 s), forward, on the
+older design, until curve design is built (2.1.14). Seconds against the baseline, low and high: measured 35.8 s and
+42.2 s early on 22 December 2026, each held to 1.2 s either way so it cannot drift. The reason is the curves alone:
+fitted to the drawn line they are gentler near Kyles Lane than the old map file's, so the train is early there and at
+the next stop. A third station past the tolerance fails, and so does one of these that is inside it again: take it
+off this list then."""
 
 
 @pytest.fixture(scope="module")
@@ -91,19 +101,51 @@ def test_g2_running_and_trip_times_within_1_percent(runs):
     assert P.times_within(cmp)
 
 
+def test_g2_every_arrival_within_1_percent_of_the_trip_but_the_two_known(runs):
+    """Rulings 2 and 3, on the hub's own curves: every station within 31 s but Kyles Lane and Fort Mitchell forward,
+    those two within their bounds and still needed."""
+    cmp = P.compare(P.runtimes(STEM), runs["baseline"]["run"])
+    assert P.arrival_problems(cmp, KNOWN_DIFFERENCES) == []
+    late = {
+        (d["dir"], s["name"]) for d in cmp["directions"] for s in d["stations"] if abs(s["diff_s"]) > TOL * d["trip_s"]
+    }
+    assert late == set(KNOWN_DIFFERENCES)
+    assert [round(TOL * d["trip_s"]) for d in cmp["directions"]] == [31, 31]
+
+
+def test_the_known_differences_cannot_grow_drift_or_outlive_their_reason():
+    """The rule itself, on made-up arrivals: a third station past the tolerance, a known one outside its bounds, one
+    back inside the tolerance and one that is no stop any more are each found."""
+
+    def cmp(**diff: float) -> dict[str, Any]:
+        known = {"Kyles Lane": -35.8, "Fort Mitchell": -42.2, "Elsinore": -18.9}
+        rows = [{"name": k, "diff_s": v} for k, v in {**known, **diff}.items() if v is not None]
+        return {
+            "directions": [
+                {"dir": 1, "trip_s": 3120.0, "stations": rows},
+                {"dir": -1, "trip_s": 3108.6, "stations": []},
+            ]
+        }
+
+    def found(**diff: Any) -> list[str]:
+        return P.arrival_problems(cmp(**{k.replace("_", " "): v for k, v in diff.items()}), KNOWN_DIFFERENCES)
+
+    assert found() == []
+    assert len(found(Elsinore=-31.3)) == 1 and "Elsinore" in found(Elsinore=-31.3)[0]
+    assert len(found(Elsinore=31.3)) == 1
+    assert "outside its known" in found(Fort_Mitchell=-45.0)[0]
+    assert "take it off the list" in found(Kyles_Lane=-30.0)[-1]
+    assert "not a stop" in found(Kyles_Lane=None)[0]
+
+
 def test_g2_every_station_within_1_percent_of_the_trip_once_the_kmz_curves_are_laid_on(runs):
     """The same RouteInput with the KMZ fit's curves: every station's arrival within 1 % of the trip time (measured
-    worst 9.1 s against 31.2 s). On the hub's own curves the worst is pinned under ``HUB_STATION_BOUND``; each station
-    over 1 % there is class geometry (D3), since the curves alone bring it inside. Nothing is unexplained."""
+    worst 9.1 s against 31.2 s). So the two of ``KNOWN_DIFFERENCES`` are class geometry (D3), since the curves alone
+    bring them inside. Nothing is unexplained."""
     dec = _decompose(runs, "baseline")
     kmz = dec["steps"]["kmz_curves"]["cmp"]
     assert P.within(kmz), [(d["dir"], d["worst_s"], d["worst_at"]) for d in kmz["directions"]]
-    hub = dec["steps"]["hub"]["cmp"]
-    for d in hub["directions"]:
-        assert d["worst_s"] <= HUB_STATION_BOUND * d["trip_s"], (d["dir"], d["worst_s"], d["worst_at"])
-    assert not dec["unexplained"]
-    if not P.within(hub):
-        assert dec["classes"] == ["geometry: curves (D3)"]
+    assert not dec["unexplained"] and dec["classes"] == ["geometry: curves (D3)"]
 
 
 def test_g2_station_centres_are_the_kmz_placemarks_but_for_the_d4_stations(runs):

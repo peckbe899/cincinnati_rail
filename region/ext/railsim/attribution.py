@@ -37,7 +37,9 @@ def attribute(
 ) -> dict[str, Any]:
     """``{"directions": [{dir, zones, grades_s, tunnel_drag_s, dwell_s, running_s}]}`` for one RouteInput."""
     from railsim import app
-    from railsim.dynamics import Simulator, Stop
+    from railsim.dynamics import Stop
+
+    from .standstill import GuardedSimulator
 
     parts = adapter.build(meta, arrays, settings)
     route, train, driver = parts["route"], parts["train"], parts["driver"]
@@ -67,7 +69,7 @@ def attribute(
         L = float(td.s[-1])
 
         def run_on(t: Any, stops: list[Any] = stops) -> float:
-            return _running(Simulator(train, t, driver).run(stops))
+            return _running(GuardedSimulator(train, t, driver).run(stops))
 
         base = run_on(td)
         rows = []

@@ -10,6 +10,7 @@ nothing is written; before the route is assembled the answer is 409 ``pending``.
 from __future__ import annotations
 
 import copy
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -25,8 +26,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from region.core.errors import Conflict, HubError  # noqa: E402
 from region.core.view import View  # noqa: E402
-from tests.importers.helpers import MAIN, fresh_copy, section_of  # noqa: E402
-from tests.railsim.conftest import route_of  # noqa: E402
+from tests.importers.helpers import MAIN, fresh_copy, profile_of, section_of  # noqa: E402
+from tests.railsim.conftest import put_profile, route_of  # noqa: E402
 
 BASE = "/api/v1/x"
 H = {"X-CR-Client": "tab-1", "Content-Type": "application/json"}
@@ -171,6 +172,51 @@ def test_the_drafts_own_types_are_run(hub):
     d = _post(hub, {"section_input": si, "type_runs": [["elevated", 0.0, si["length_m"]]]}).json()
     assert d["types"] == "draft"
     assert all(a["running_s"] < b["running_s"] for a, b in zip(d["directions"], base["directions"], strict=True))
+
+
+STALLS = (
+    r"the train stalls at 2[56]\+\d{3} on \d{3} per mille toward Beechgrove \(it can start on at most 1[45]\d there\)"
+)
+
+
+STEEP_C = 26_027.0
+STEEP_M = 90.0
+"""Line 6's bend point at 26.0 km dropped 90 m, as a long drag on the whole-line view does: some 430 per mille down
+to it and up again. railsim alone took 15 s here to give a run time shorter than the saved one."""
+
+
+def test_a_draft_the_train_cannot_climb_is_answered_at_once(hub):
+    """422 ``stalled`` with where it stalls, both ways, in well under the gate's 10 s; the next draft runs."""
+    si = _saved_input(hub)
+    steep = copy.deepcopy(si)
+    (p,) = [x for x in steep["pvi"] if x["c_m"] == STEEP_C]
+    p["z_m"] -= STEEP_M
+    t0 = time.perf_counter()
+    r = _post(hub, {"section_input": steep})
+    assert time.perf_counter() - t0 < 5.0
+    assert r.status_code == 422, r.text
+    p = r.json()
+    assert p["code"] == "stalled" and re.match(STALLS + " and at ", p["detail"]), p["detail"]
+    assert [s["dir"] for s in p["stalls"]] == [1, -1] and p["stalls"][1]["toward"] == "Towne"
+    assert _post(hub, {"section_input": si}).status_code == 200
+
+
+def test_a_saved_design_the_train_cannot_climb_is_a_failed_run_with_the_sentence(hub):
+    """``railsim.run`` of the same design saved in a scenario fails, its error ending in the sentence (what the job
+    event and the sheet show); main's run stands."""
+    store, sched = hub["store"], hub["sched"]
+    view = View(layer="steep")
+    store.create_layer("steep", tier="scenario", parent="main", by="ben")
+    data = copy.deepcopy(profile_of(store, "Line_6")["data"])
+    (p,) = [x for x in data["pvi"] if x[0] == STEEP_C]
+    p[1] -= STEEP_M
+    put_profile(store, "Line_6", data, view)
+    sub = sched.submit("railsim.run", hub["rid"], view, priority=0)
+    job = sched.wait_job(sub["job"], timeout=400.0)
+    assert job["state"] == "failed", job
+    last = str(job["error"]).strip().splitlines()[-1]
+    assert re.match(r"region\.ext\.railsim\.standstill\.Stalled: " + STALLS, last), last
+    assert sched.result("railsim.run", hub["rid"], MAIN) == hub["run_key"]
 
 
 def test_a_station_left_out_of_the_draft_leaves_the_run(hub):

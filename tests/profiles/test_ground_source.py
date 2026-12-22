@@ -1,5 +1,5 @@
 """The param ``ground.source`` (I2.1): which ground the profiles read, the line file's (``line_file``, the ground
-Ben's designs and the old page were made on, and the default while the param is not registered) or region.ground's
+Ben's designs and the old page were made on, and the registered value) or region.ground's
 (``region``, the ``ground.profile`` result at the view's year and timeline). The other source fills a sample the
 chosen one lacks, and the output says so.
 

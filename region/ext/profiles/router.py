@@ -20,7 +20,7 @@
 
 **The ground** (I2.1). ``/input``, ``/stations`` and ``/solve`` carry the ground the param ``ground.source`` names
 (``inputs.ground_source``) and say which in the header ``X-CR-Ground``: ``line_file`` (the line file's ground, as
-before; the default while the param is not registered), ``region`` (the section's ``ground.profile`` result at the
+before; the registered value), ``region`` (the section's ``ground.profile`` result at the
 view's year and timeline, each sample it lacks from the line file), ``line_file (gaps from region)`` (the line file's
 ground with the samples it lacks from the region ground; no Metro line file has a gap today), or ``line_file (region
 pending)`` while the hub has no current result for it. The sheet's station panel names the source in its ground

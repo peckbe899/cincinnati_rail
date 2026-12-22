@@ -439,6 +439,13 @@ config uses it). Not carried yet: 11 (the map's job, with the KMZ export later),
 
 ## 5. Params and rule ids not in rules/registry.yaml (for Ben)
 
+Registered on 22 Dec 2026 (Ben: "Yes, add them", at the values below) in `rules/registry.yaml`: all 26 params and all
+11 rule ids, no result changed (`tests/railsim/test_settings.py`). Three things differ from what is written here. A line
+config's own figure stands over the registry's, or CVG Express would have run at 55 mph instead of 124; a param scoped
+to a line stands over both. `railsim.stop_short_m` and `railsim.background` are read by nothing yet and say so. The rule
+`run.stop.far_end_marker` is worded as the code has it: with a platform not longer than the train plus 10 m, the head
+stops at the end of the longer of the two, not at the train's half length past the centre.
+
 Params (each read with its fallback until registered; the fallback's file is in the key):
 
 | Path | Proposed value | Unit | Today in |

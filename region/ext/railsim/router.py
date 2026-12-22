@@ -10,7 +10,8 @@ reads ``GET /results/{key}`` (the RunResult in ``meta``) and its arrays, as for 
   plan), and runs the same ``adapter.run_route`` as ``railsim.run`` in the draft worker. 200 ``DraftOut``; 409
   ``pending`` while the route has no assemble or fit yet (the sheet asks again on their next ``result`` event); 409
   ``superseded`` when a newer draft of the same client and section arrived while this one waited; 422 for a
-  SectionInput of another section, length or step.
+  SectionInput of another section, length or step; 422 ``stalled``, with the sentence that says where, for an edit
+  the train cannot climb (``standstill.py``).
 - ``GET /routes/{id}/input``: the route's warm RouteInput (meta, and its arrays as lists), or 409 ``pending``.
 
 Both read in the view of the query (``layer``, ``year``, ``month``, ``tl``) and write nothing. ``router`` is a

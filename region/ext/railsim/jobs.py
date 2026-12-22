@@ -17,7 +17,8 @@ not records (I2.4).
 
 **railsim.run@1** (scope a route; process host; axis year). ``plan`` reads the route, the line config, the era file
 and the rolling stock (``legacy.run_settings``) and needs ``route.assemble``; ``run`` runs both directions
-(``adapter.run_route``). The present (``year`` None) is the era file's ``default_year``.
+(``adapter.run_route``). The present (``year`` None) is the era file's ``default_year``. A design the train cannot
+climb is a failed run whose error is the sentence of ``standstill.Stalled``.
 
 **railsim.attribution@1** (scope a route; process host; axis year; priority 9). The run's reads plus
 ``railsim.run`` itself (an unchanged run reruns nothing), then ``attribution.attribute``.
@@ -86,7 +87,7 @@ class RouteHorizontal:
             raise NotFound(f"no section {scope_id}", kind="section", id=scope_id)
         d = sec.get("data") or {}
         route = _route(ctx, str(d.get("route")))
-        geometry = legacy.geometry_config(ctx, str((route.get("data") or {}).get("key")))
+        geometry = legacy.geometry_config(ctx, str((route.get("data") or {}).get("key")), route["id"])
         return {"path": d["path"], "length_m": d["length_m"], "step_m": d["step_m"], "geometry": geometry}
 
     def run(self, inputs: dict[str, Any], rt: Any) -> Output:
@@ -212,7 +213,7 @@ class RailsimRun:
     priority = 3
     timeout_s = 60.0
     axes = ("year",)
-    code_files = _code("adapter", "assemble", "legacy", "contract")
+    code_files = _code("adapter", "standstill", "assemble", "legacy", "contract")
 
     def plan(self, ctx: Any, scope_id: str) -> dict[str, Any]:
         from . import legacy
@@ -241,7 +242,7 @@ class RailsimAttribution:
     priority = 9
     timeout_s = 180.0
     axes = ("year",)
-    code_files = _code("adapter", "assemble", "legacy", "contract", "attribution")
+    code_files = _code("adapter", "standstill", "assemble", "legacy", "contract", "attribution")
 
     def plan(self, ctx: Any, scope_id: str) -> dict[str, Any]:
         out = RAILSIM_RUN.plan(ctx, scope_id)

@@ -9,7 +9,8 @@ the same function the saved run takes). A platform the draft leaves out is remov
 (``region.jobs.hosts.ProcessHost(1)``), started on the first draft and warm after, so a draft never takes the
 scheduler's process slots and the worker sits idle at no CPU between drafts. Answers are kept by key (an LRU of 32):
 the same draft twice is one run. Per client and section at most one draft runs and one waits: a newer one drops the
-one waiting (409 ``superseded``). Nothing is written.
+one waiting (409 ``superseded``). A draft the train cannot climb is 422 ``stalled`` with the sentence that says where
+(``standstill.py``), kept by key like any answer. Nothing is written.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ TIMEOUT_S = 30.0
 MAX_TASKS_PER_CHILD = 200
 ARRAYS = ("limit_ms", "v_fwd_ms", "v_rev_ms", "t_fwd_s", "t_rev_s")
 """The run's arrays a draft answers with (on the section grid of ``grid``); the traces are left out."""
+STALLED = "stalled"
+"""The member of the worker's answer that says the train cannot climb the draft (``standstill.Stalled``)."""
 
 
 class DraftRun:
@@ -45,8 +48,13 @@ class DraftRun:
 
             return Output(meta={"pid": os.getpid()})
         from .adapter import run_route
+        from .standstill import Stalled
 
-        meta, arrays = run_route(inputs["meta"], inputs["arrays"], inputs["settings"])
+        try:
+            meta, arrays = run_route(inputs["meta"], inputs["arrays"], inputs["settings"])
+        except Stalled as e:
+            # an answer about the design, not a failure of the worker: ``DraftRunner`` keeps it and raises it
+            return Output(meta={STALLED: {"detail": e.detail, "stalls": e.extra.get("stalls") or []}})
         return Output(meta=meta, arrays={k: arrays[k] for k in ARRAYS if k in arrays})
 
 
@@ -151,13 +159,14 @@ class DraftRunner:
         self, client: str, section_id: str, key: str, payload: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any], bool, float]:
         """``(meta, arrays, cached, ms)`` of the draft ``key``. Raises ``Conflict`` (``superseded``) when a newer
-        draft of the same client and section arrives while this one waits."""
+        draft of the same client and section arrives while this one waits, and ``Stalled`` when the train cannot
+        climb the draft."""
         t0 = time.perf_counter()
         slot = (str(client), str(section_id))
         with self._cond:
             hit = self._hit(key)
             if hit is not None:
-                return hit[0], hit[1], True, (time.perf_counter() - t0) * 1000
+                return self._answer(hit[0], hit[1], True, t0)
             mine = self._gen.get(slot, 0) + 1
             self._gen[slot] = mine
             self._cond.notify_all()
@@ -171,7 +180,7 @@ class DraftRunner:
                     )
             hit = self._hit(key)
             if hit is not None:
-                return hit[0], hit[1], True, (time.perf_counter() - t0) * 1000
+                return self._answer(hit[0], hit[1], True, t0)
             if self._closed:
                 raise HubError("the draft runner is closed", code="draft_failed")
             self._busy = True
@@ -187,7 +196,17 @@ class DraftRunner:
             self._cache.move_to_end(key)
             while len(self._cache) > self._lru:
                 self._cache.popitem(last=False)
-        return meta, arrays, False, (time.perf_counter() - t0) * 1000
+        return self._answer(meta, arrays, False, t0)
+
+    @staticmethod
+    def _answer(
+        meta: dict[str, Any], arrays: dict[str, Any], cached: bool, t0: float
+    ) -> tuple[dict[str, Any], dict[str, Any], bool, float]:
+        if STALLED in meta:
+            from .standstill import Stalled
+
+            raise Stalled(str(meta[STALLED]["detail"]), stalls=meta[STALLED]["stalls"])
+        return meta, arrays, cached, (time.perf_counter() - t0) * 1000
 
     def _hit(self, key: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
         hit = self._cache.get(key)
@@ -206,4 +225,4 @@ class DraftRunner:
                 pass
 
 
-__all__ = ["ARRAYS", "DRAFT_RUN", "DraftRun", "DraftRunner", "draft_input", "plain_arrays"]
+__all__ = ["ARRAYS", "DRAFT_RUN", "STALLED", "DraftRun", "DraftRunner", "draft_input", "plain_arrays"]
