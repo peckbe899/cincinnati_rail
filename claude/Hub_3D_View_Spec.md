@@ -722,6 +722,10 @@ Every building in the 3D city is one record of a new kind, `building`. That hold
 
 Status: **proposed, not ruled**, except the rulings in 7.1. **On hold** until the rest of the hub is complete (Ben, 24 Nov 2026). Values marked *drawing value* are starting numbers for Ben to rule on. Facts marked *unconfirmed* have not been checked against their source.
 
+**Reference to aim for (Ben, 18 Dec 2026):** KPF's history of the development around Grand Central Terminal,
+<https://ui.kpf.com/blog/2016/2/2/history-of-grand-central-terminal-development>. Ben: "this is the kind of thing
+that the hub should be going for". Noted for when the work in this section starts; nothing is built from it yet.
+
 ### 7.1 Ben's rulings
 
 **23 Nov 2026**
