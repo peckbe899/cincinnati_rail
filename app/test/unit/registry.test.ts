@@ -51,11 +51,12 @@ describe("plugin registry", () => {
       "legacy",
       "line-sheet",
       "map",
+      "options",
       "palette",
       "review",
       "sources",
     ]);
-    for (const id of ["map", "line-sheet", "inspector", "jobs", "review", "legacy", "sources"])
+    for (const id of ["map", "line-sheet", "options", "inspector", "jobs", "review", "legacy", "sources"])
       expect(reg.pane(id)).toBeDefined();
     expect(reg.layers.has("sections")).toBe(true);
     expect(reg.bandList().map((b) => b.id)).toEqual([

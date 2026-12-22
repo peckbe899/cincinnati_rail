@@ -5,6 +5,7 @@
 
 import type { FeatureCollection } from "geojson";
 import { type View, viewQuery } from "../core/view.ts";
+import type { OptionsReleaseIn, OptionsRows, OptionsRowsIn } from "./gen/index.ts";
 import { listOf, normaliseLayers, normaliseList, normaliseMeta } from "./normalise.ts";
 import type {
   ChangesetOp,
@@ -58,6 +59,8 @@ export interface SendOptions {
   /** Return the Response body as an ArrayBuffer. */
   binary?: boolean;
   signal?: AbortSignal;
+  /** Sent though the page goes away meanwhile. */
+  keepalive?: boolean;
 }
 
 export interface Sent<T> {
@@ -117,6 +120,7 @@ export class Api {
         headers,
         body: write ? JSON.stringify(o.json ?? {}) : undefined,
         signal: o.signal,
+        keepalive: o.keepalive,
       });
     } catch (e) {
       if ((e as Error)?.name === "AbortError") throw e;
@@ -379,6 +383,24 @@ export class Api {
   /** The route's warm RouteInput (GET /x/railsim/routes/{id}/input): the run's curves, stops and structures. */
   railsimInput(routeId: string, view: View): Promise<Record<string, unknown>> {
     return this.get(`/x/railsim/routes/${encodeURIComponent(routeId)}/input`, viewQuery(view));
+  }
+
+  /** One line in several scenarios, a row each (POST /x/options/routes/{id}/rows, I2.1b): answered at once from what
+   * the hub holds; with ask, what is missing is worked out behind and its result events follow. */
+  async optionRows(routeId: string, body: OptionsRowsIn): Promise<OptionsRows> {
+    const path = `/x/options/routes/${encodeURIComponent(routeId)}/rows`;
+    return (await this.send<OptionsRows>("POST", path, { json: body, cache: false })).data;
+  }
+
+  /** The table is closed, or some of its rows were taken out: the hub need not keep them fresh for it. Best effort,
+   * and sent even while the page is closing. */
+  async releaseRows(routeId: string, body: OptionsReleaseIn): Promise<void> {
+    try {
+      const path = `/x/options/routes/${encodeURIComponent(routeId)}/release`;
+      await this.send("POST", path, { json: body, cache: false, keepalive: true });
+    } catch {
+      /* the hub stops by itself ten minutes after the last ask */
+    }
   }
 
   /** Best effort: a browser error into the hub's log (never throws). */

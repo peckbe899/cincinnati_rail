@@ -1027,6 +1027,452 @@ export type OpIn = {
 };
 
 /**
+ * OptionsDeepest
+ */
+export type OptionsDeepest = {
+    /**
+     * C
+     *
+     * Section chainage, metres.
+     */
+    c: number;
+    /**
+     * D
+     *
+     * Metres from the ground down to the rail.
+     */
+    d: number;
+};
+
+/**
+ * OptionsDesign
+ *
+ * ``options_design/0``: the members of a section's whole solve and station facts the options table shows.
+ */
+export type OptionsDesign = {
+    /**
+     * Contract
+     */
+    contract: 'options_design/0';
+    design: OptionsDesignOf;
+    /**
+     * Flags
+     */
+    flags: Array<OptionsFlags>;
+    /**
+     * Ground Source
+     *
+     * line_file or region.
+     */
+    ground_source: string | null;
+    /**
+     * Length M
+     */
+    length_m: number;
+    /**
+     * Section Id
+     */
+    section_id: string;
+    /**
+     * Stations
+     */
+    stations: Array<OptionsStation>;
+    /**
+     * Stations Note
+     *
+     * Why the station figures are missing; null when they are here.
+     */
+    stations_note: string | null;
+    summary: OptionsSummary;
+};
+
+/**
+ * OptionsDesignCell
+ */
+export type OptionsDesignCell = {
+    data: OptionsDesign | null;
+    /**
+     * Error
+     */
+    error: string | null;
+    /**
+     * Key
+     */
+    key: string | null;
+    /**
+     * State
+     */
+    state: 'ok' | 'updating' | 'pending' | 'error';
+};
+
+/**
+ * OptionsDesignOf
+ */
+export type OptionsDesignOf = {
+    /**
+     * Note
+     */
+    note: string;
+    /**
+     * Reframed
+     */
+    reframed: boolean;
+    /**
+     * Source
+     */
+    source: 'saved' | 'default' | 'partial';
+};
+
+/**
+ * OptionsDirection
+ */
+export type OptionsDirection = {
+    /**
+     * Average Kmh
+     */
+    average_kmh: number;
+    /**
+     * Dir
+     *
+     * 1 is rising section chainage, -1 falling.
+     */
+    dir: number;
+    /**
+     * Dwell S
+     */
+    dwell_s: number;
+    /**
+     * From
+     */
+    from: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Max Kmh
+     */
+    max_kmh: number;
+    /**
+     * Running S
+     */
+    running_s: number;
+    /**
+     * Scheduled S
+     */
+    scheduled_s: number | null;
+    /**
+     * Stops
+     */
+    stops: number;
+    /**
+     * To
+     */
+    to: string;
+    /**
+     * Trip S
+     */
+    trip_s: number;
+};
+
+/**
+ * OptionsFlags
+ */
+export type OptionsFlags = {
+    /**
+     * Deleted
+     *
+     * A finding of a removed station.
+     */
+    deleted: boolean;
+    /**
+     * From
+     */
+    from: 'solve' | 'station';
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * N
+     */
+    n: number;
+    /**
+     * Pending
+     *
+     * A crossing with a line whose profile is not set yet.
+     */
+    pending: boolean;
+    /**
+     * Sev
+     */
+    sev: string;
+};
+
+/**
+ * OptionsHighest
+ */
+export type OptionsHighest = {
+    /**
+     * C
+     *
+     * Section chainage, metres.
+     */
+    c: number;
+    /**
+     * H
+     *
+     * Metres from the ground up to the rail.
+     */
+    h: number;
+};
+
+/**
+ * OptionsReleaseIn
+ */
+export type OptionsReleaseIn = {
+    /**
+     * Layers
+     *
+     * main and scenarios, a row each.
+     */
+    layers: Array<string>;
+    /**
+     * Month
+     */
+    month?: number | null;
+    /**
+     * Pane
+     *
+     * Which table asks, when a client has several.
+     */
+    pane?: string;
+    /**
+     * Tl
+     */
+    tl?: 'canon' | 'real';
+    /**
+     * Year
+     */
+    year?: number | null;
+};
+
+/**
+ * OptionsRow
+ */
+export type OptionsRow = {
+    design: OptionsDesignCell;
+    /**
+     * Layer
+     */
+    layer: string;
+    times: OptionsTimesCell;
+    /**
+     * View
+     *
+     * The view token its result events carry.
+     */
+    view: string;
+};
+
+/**
+ * OptionsRows
+ *
+ * ``options_rows/0``: one line in several scenarios, a row each, in the order asked.
+ */
+export type OptionsRows = {
+    /**
+     * Contract
+     */
+    contract: 'options_rows/0';
+    /**
+     * Length M
+     */
+    length_m: number;
+    /**
+     * Route Id
+     */
+    route_id: string;
+    /**
+     * Rows
+     */
+    rows: Array<OptionsRow>;
+    /**
+     * Section Id
+     */
+    section_id: string;
+};
+
+/**
+ * OptionsRowsIn
+ */
+export type OptionsRowsIn = {
+    /**
+     * Ask
+     *
+     * Have what is missing worked out, and keep the rows fresh for watch_s.
+     */
+    ask?: boolean;
+    /**
+     * Layers
+     *
+     * main and scenarios, a row each.
+     */
+    layers: Array<string>;
+    /**
+     * Month
+     */
+    month?: number | null;
+    /**
+     * Pane
+     *
+     * Which table asks, when a client has several.
+     */
+    pane?: string;
+    /**
+     * Tl
+     */
+    tl?: 'canon' | 'real';
+    /**
+     * Watch S
+     */
+    watch_s?: number;
+    /**
+     * Year
+     */
+    year?: number | null;
+};
+
+/**
+ * OptionsStation
+ */
+export type OptionsStation = {
+    /**
+     * C M
+     */
+    c_m: number;
+    /**
+     * Deleted
+     */
+    deleted: boolean;
+    /**
+     * Depth M
+     *
+     * Ground minus rail at the platform centre (below 0 above ground).
+     */
+    depth_m: number | null;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Platform Id
+     */
+    platform_id: string;
+    /**
+     * Type
+     */
+    type: string | null;
+};
+
+/**
+ * OptionsSummary
+ */
+export type OptionsSummary = {
+    deepest: OptionsDeepest | null;
+    highest: OptionsHighest | null;
+    /**
+     * Len
+     *
+     * Metres of line by drawn structure type.
+     */
+    len: {
+        [key: string]: number;
+    };
+    /**
+     * Maxg
+     *
+     * The steepest straight between bends, per mille; the sign is that of rising chainage.
+     */
+    maxG: number;
+    /**
+     * Maxgc
+     */
+    maxGc: number | null;
+    /**
+     * Sumps
+     */
+    sumps: number;
+};
+
+/**
+ * OptionsTimes
+ *
+ * ``options_times/0``: the members of a route's saved run the options table shows.
+ */
+export type OptionsTimes = {
+    /**
+     * Contract
+     */
+    contract: 'options_times/0';
+    /**
+     * Curves
+     *
+     * The curves the run uses, each [c0_m, c1_m, radius_m].
+     */
+    curves: Array<[
+        number,
+        number,
+        number
+    ]>;
+    /**
+     * Directions
+     */
+    directions: Array<OptionsDirection>;
+    /**
+     * Era
+     */
+    era: string | null;
+    /**
+     * Round Trip S
+     */
+    round_trip_s: number;
+    /**
+     * Train
+     */
+    train: string;
+    /**
+     * Year
+     */
+    year: number | null;
+};
+
+/**
+ * OptionsTimesCell
+ */
+export type OptionsTimesCell = {
+    data: OptionsTimes | null;
+    /**
+     * Error
+     *
+     * Why, in plain words; null unless state is error.
+     */
+    error: string | null;
+    /**
+     * Key
+     *
+     * The result data is the meta of; null when there is no data.
+     */
+    key: string | null;
+    /**
+     * State
+     *
+     * ok: current. updating: the last known value, a new one on its way. pending: none yet. error: it could not be worked out, see error.
+     */
+    state: 'ok' | 'updating' | 'pending' | 'error';
+};
+
+/**
  * PatchOp
  *
  * One RFC 6902 operation; paths are relative to the body (``/data/pvi/3/z_m``).
@@ -4198,6 +4644,70 @@ export type TiersResponses = {
 };
 
 export type TiersResponse = TiersResponses[keyof TiersResponses];
+
+export type XOptionsReleaseData = {
+    body: OptionsReleaseIn;
+    path: {
+        /**
+         * Route Id
+         */
+        route_id: string;
+    };
+    query?: never;
+    url: '/api/v1/x/options/routes/{route_id}/release';
+};
+
+export type XOptionsReleaseErrors = {
+    /**
+     * a problem (RFC 9457)
+     */
+    422: Problem;
+};
+
+export type XOptionsReleaseError = XOptionsReleaseErrors[keyof XOptionsReleaseErrors];
+
+export type XOptionsReleaseResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type XOptionsReleaseResponse = XOptionsReleaseResponses[keyof XOptionsReleaseResponses];
+
+export type XOptionsRowsData = {
+    body: OptionsRowsIn;
+    path: {
+        /**
+         * Route Id
+         */
+        route_id: string;
+    };
+    query?: never;
+    url: '/api/v1/x/options/routes/{route_id}/rows';
+};
+
+export type XOptionsRowsErrors = {
+    /**
+     * a problem (RFC 9457)
+     */
+    404: Problem;
+    /**
+     * a problem (RFC 9457)
+     */
+    422: Problem;
+};
+
+export type XOptionsRowsError = XOptionsRowsErrors[keyof XOptionsRowsErrors];
+
+export type XOptionsRowsResponses = {
+    /**
+     * Successful Response
+     */
+    200: OptionsRows;
+};
+
+export type XOptionsRowsResponse = XOptionsRowsResponses[keyof XOptionsRowsResponses];
 
 export type XProfilesGetRouteDocData = {
     body?: never;

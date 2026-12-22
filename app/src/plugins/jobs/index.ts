@@ -6,8 +6,25 @@ import { ULID_RE } from "../../core/names.ts";
 import type { Host, Plugin } from "../../core/plugin.ts";
 import { formatChainage } from "../../core/units.ts";
 
+/** The record each of the hub's jobs works on where its name says nothing of it, or something else: station_facts and
+ * route.horizontal work on a whole section (scope, in region/ext/<package>/jobs.py). */
+const SCOPE_OF: Readonly<Record<string, string>> = {
+  "profiles.station_facts": "section",
+  "profiles.solve_structure": "section",
+  "profiles.neighbour": "section",
+  "ground.profile": "section",
+  "route.horizontal": "section",
+  "route.assemble": "route",
+  "railsim.run": "route",
+  "railsim.attribution": "route",
+  "options.times": "route",
+  "options.design": "route",
+};
+
 /** The kind of record a job's scope names, from the job type ("profiles.solve_section" scopes a section). */
 export function scopeKind(type: string): string | null {
+  const known = SCOPE_OF[type];
+  if (known) return known;
   // The job's own name after the package ("solve_section" of "profiles.solve_section"), never the package name.
   const job = type.includes(".") ? type.slice(type.indexOf(".") + 1) : type;
   const m = /(section|route|station|platform|profile|layer)/.exec(job);

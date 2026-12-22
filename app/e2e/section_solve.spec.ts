@@ -119,6 +119,54 @@ test("Line 6 whole line: the old page's bands from the whole solve, every issue 
   expect(f.c1 - f.c0).toBeCloseTo(3000, 0);
 });
 
+test("a whole solve that is under way when a drag begins does not land in the drag; it comes once the pointer is up", async ({
+  page,
+  request,
+}) => {
+  // each whole solve reaches its worker 700 ms late, so that a drag can begin while one is under way
+  await page.addInitScript(() => {
+    const send = Worker.prototype.postMessage as (...a: unknown[]) => void;
+    const w = window as unknown as { wholeSolves: number };
+    w.wholeSolves = 0;
+    Worker.prototype.postMessage = function (this: Worker, ...a: unknown[]) {
+      if (!JSON.stringify(a[0], (_, v) => (ArrayBuffer.isView(v) ? 0 : v))?.includes('"section.solve"'))
+        return send.apply(this, a);
+      w.wholeSolves++;
+      setTimeout(() => send.apply(this, a), 700);
+    } as typeof Worker.prototype.postMessage;
+  });
+  const sent = () => page.evaluate(() => (window as unknown as { wholeSolves: number }).wholeSolves);
+  const layer = await scenario(request, "full-late");
+  await openLine(page, request, "Line_3", layer);
+  if ((await page.getByTestId("sheet-tables").getAttribute("aria-pressed")) === "false")
+    await page.getByTestId("sheet-tables").click();
+  await page.getByTestId("station-table").locator("td.name", { hasText: "Genesee" }).first().click();
+  await expect(page.getByTestId("station-card-name")).toHaveText("Genesee");
+  const bar = (await marks(page)).find((x) => x.kind === "bar" && x.selected);
+  if (!bar) throw new Error("no selected bar");
+  await setRangeAround(page, Number(bar.c0), Number(bar.c1));
+  const box = await canvas(page).boundingBox();
+  const m = (await marks(page)).find((x) => x.kind === "bar" && x.selected) as Mark;
+  if (!box) throw new Error("no canvas");
+  const x = box.x + ((m.x0 as number) + (m.x1 as number)) / 2;
+  const y = box.y + (m.y0 as number);
+  // an edit, and a second drag as soon as its whole solve has been sent
+  const before = await sent();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 30, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(sent, { intervals: [20] }).toBeGreaterThan(before);
+  await page.mouse.move(x, y + 30);
+  await page.mouse.down();
+  const down = await fullRev(page);
+  await page.mouse.move(x, y + 40, { steps: 2 });
+  await page.waitForTimeout(1500);
+  expect(await fullRev(page)).toBe(down);
+  await page.mouse.up();
+  await fullSettled(page, down);
+});
+
 test("progressive: the rail and the facts during a drag, the whole solve only once the pointer is up, on the draft", async ({
   page,
   request,

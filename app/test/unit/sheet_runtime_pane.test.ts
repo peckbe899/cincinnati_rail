@@ -181,8 +181,16 @@ describe("run times on the mounted sheet", () => {
     await until(() => !!card()?.textContent?.includes("Towne to Beechgrove"));
     const ask = computes.find((c) => c.type === "railsim.run");
     expect(ask).toMatchObject({ scope: "R6", view: "main|-|canon", priority: 2, watch_s: 600 });
-    expect(card().querySelector('[data-testid="run-totals"]')?.textContent).toContain("Trip 50:35");
+    const totals = () => card().querySelector('[data-testid="run-totals"]')?.textContent;
+    expect(totals()).toContain("Trip 50:35");
     expect(drafts).toHaveLength(0);
+    // another unit is another speed, though nothing was worked out again
+    await tick(150);
+    expect(totals()).toContain("Average 34.9 km/h");
+    host.units.set("ft");
+    await until(() => !!totals()?.includes("Average 21.7 mph"));
+    host.units.set("m");
+    await until(() => !!totals()?.includes("Average 34.9 km/h"));
 
     // an edit: the draft run goes once its rail solve has landed and the 300 ms have passed
     const view = host.view();

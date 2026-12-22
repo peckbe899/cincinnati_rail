@@ -1799,6 +1799,780 @@
     "title": "OpIn",
     "type": "object"
    },
+   "OptionsDeepest": {
+    "additionalProperties": false,
+    "properties": {
+     "c": {
+      "description": "Section chainage, metres.",
+      "title": "C",
+      "type": "number"
+     },
+     "d": {
+      "description": "Metres from the ground down to the rail.",
+      "title": "D",
+      "type": "number"
+     }
+    },
+    "required": [
+     "d",
+     "c"
+    ],
+    "title": "OptionsDeepest",
+    "type": "object"
+   },
+   "OptionsDesign": {
+    "additionalProperties": false,
+    "description": "``options_design/0``: the members of a section's whole solve and station facts the options table shows.",
+    "properties": {
+     "contract": {
+      "const": "options_design/0",
+      "title": "Contract",
+      "type": "string"
+     },
+     "design": {
+      "$ref": "#/components/schemas/OptionsDesignOf"
+     },
+     "flags": {
+      "items": {
+       "$ref": "#/components/schemas/OptionsFlags"
+      },
+      "title": "Flags",
+      "type": "array"
+     },
+     "ground_source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "line_file or region.",
+      "title": "Ground Source"
+     },
+     "length_m": {
+      "title": "Length M",
+      "type": "number"
+     },
+     "section_id": {
+      "title": "Section Id",
+      "type": "string"
+     },
+     "stations": {
+      "items": {
+       "$ref": "#/components/schemas/OptionsStation"
+      },
+      "title": "Stations",
+      "type": "array"
+     },
+     "stations_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Why the station figures are missing; null when they are here.",
+      "title": "Stations Note"
+     },
+     "summary": {
+      "$ref": "#/components/schemas/OptionsSummary"
+     }
+    },
+    "required": [
+     "contract",
+     "section_id",
+     "length_m",
+     "summary",
+     "stations",
+     "flags",
+     "design",
+     "ground_source",
+     "stations_note"
+    ],
+    "title": "OptionsDesign",
+    "type": "object"
+   },
+   "OptionsDesignCell": {
+    "additionalProperties": false,
+    "properties": {
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OptionsDesign"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "state": {
+      "enum": [
+       "ok",
+       "updating",
+       "pending",
+       "error"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "key",
+     "error",
+     "data"
+    ],
+    "title": "OptionsDesignCell",
+    "type": "object"
+   },
+   "OptionsDesignOf": {
+    "additionalProperties": false,
+    "properties": {
+     "note": {
+      "title": "Note",
+      "type": "string"
+     },
+     "reframed": {
+      "title": "Reframed",
+      "type": "boolean"
+     },
+     "source": {
+      "enum": [
+       "saved",
+       "default",
+       "partial"
+      ],
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source",
+     "note",
+     "reframed"
+    ],
+    "title": "OptionsDesignOf",
+    "type": "object"
+   },
+   "OptionsDirection": {
+    "additionalProperties": false,
+    "properties": {
+     "average_kmh": {
+      "title": "Average Kmh",
+      "type": "number"
+     },
+     "dir": {
+      "description": "1 is rising section chainage, -1 falling.",
+      "title": "Dir",
+      "type": "integer"
+     },
+     "dwell_s": {
+      "title": "Dwell S",
+      "type": "number"
+     },
+     "from": {
+      "title": "From",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "max_kmh": {
+      "title": "Max Kmh",
+      "type": "number"
+     },
+     "running_s": {
+      "title": "Running S",
+      "type": "number"
+     },
+     "scheduled_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scheduled S"
+     },
+     "stops": {
+      "title": "Stops",
+      "type": "integer"
+     },
+     "to": {
+      "title": "To",
+      "type": "string"
+     },
+     "trip_s": {
+      "title": "Trip S",
+      "type": "number"
+     }
+    },
+    "required": [
+     "dir",
+     "label",
+     "from",
+     "to",
+     "stops",
+     "running_s",
+     "dwell_s",
+     "trip_s",
+     "scheduled_s",
+     "average_kmh",
+     "max_kmh"
+    ],
+    "title": "OptionsDirection",
+    "type": "object"
+   },
+   "OptionsFlags": {
+    "additionalProperties": false,
+    "properties": {
+     "deleted": {
+      "description": "A finding of a removed station.",
+      "title": "Deleted",
+      "type": "boolean"
+     },
+     "from": {
+      "enum": [
+       "solve",
+       "station"
+      ],
+      "title": "From",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "n": {
+      "title": "N",
+      "type": "integer"
+     },
+     "pending": {
+      "description": "A crossing with a line whose profile is not set yet.",
+      "title": "Pending",
+      "type": "boolean"
+     },
+     "sev": {
+      "title": "Sev",
+      "type": "string"
+     }
+    },
+    "required": [
+     "from",
+     "kind",
+     "sev",
+     "pending",
+     "deleted",
+     "n"
+    ],
+    "title": "OptionsFlags",
+    "type": "object"
+   },
+   "OptionsHighest": {
+    "additionalProperties": false,
+    "properties": {
+     "c": {
+      "description": "Section chainage, metres.",
+      "title": "C",
+      "type": "number"
+     },
+     "h": {
+      "description": "Metres from the ground up to the rail.",
+      "title": "H",
+      "type": "number"
+     }
+    },
+    "required": [
+     "h",
+     "c"
+    ],
+    "title": "OptionsHighest",
+    "type": "object"
+   },
+   "OptionsReleaseIn": {
+    "additionalProperties": false,
+    "properties": {
+     "layers": {
+      "description": "main and scenarios, a row each.",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Layers",
+      "type": "array"
+     },
+     "month": {
+      "anyOf": [
+       {
+        "maximum": 12.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Month"
+     },
+     "pane": {
+      "default": "",
+      "description": "Which table asks, when a client has several.",
+      "maxLength": 40,
+      "title": "Pane",
+      "type": "string"
+     },
+     "tl": {
+      "default": "canon",
+      "enum": [
+       "canon",
+       "real"
+      ],
+      "title": "Tl",
+      "type": "string"
+     },
+     "year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year"
+     }
+    },
+    "required": [
+     "layers"
+    ],
+    "title": "OptionsReleaseIn",
+    "type": "object"
+   },
+   "OptionsRow": {
+    "additionalProperties": false,
+    "properties": {
+     "design": {
+      "$ref": "#/components/schemas/OptionsDesignCell"
+     },
+     "layer": {
+      "title": "Layer",
+      "type": "string"
+     },
+     "times": {
+      "$ref": "#/components/schemas/OptionsTimesCell"
+     },
+     "view": {
+      "description": "The view token its result events carry.",
+      "title": "View",
+      "type": "string"
+     }
+    },
+    "required": [
+     "layer",
+     "view",
+     "times",
+     "design"
+    ],
+    "title": "OptionsRow",
+    "type": "object"
+   },
+   "OptionsRows": {
+    "additionalProperties": false,
+    "description": "``options_rows/0``: one line in several scenarios, a row each, in the order asked.",
+    "properties": {
+     "contract": {
+      "const": "options_rows/0",
+      "title": "Contract",
+      "type": "string"
+     },
+     "length_m": {
+      "title": "Length M",
+      "type": "number"
+     },
+     "route_id": {
+      "title": "Route Id",
+      "type": "string"
+     },
+     "rows": {
+      "items": {
+       "$ref": "#/components/schemas/OptionsRow"
+      },
+      "title": "Rows",
+      "type": "array"
+     },
+     "section_id": {
+      "title": "Section Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "contract",
+     "route_id",
+     "section_id",
+     "length_m",
+     "rows"
+    ],
+    "title": "OptionsRows",
+    "type": "object"
+   },
+   "OptionsRowsIn": {
+    "additionalProperties": false,
+    "properties": {
+     "ask": {
+      "default": true,
+      "description": "Have what is missing worked out, and keep the rows fresh for watch_s.",
+      "title": "Ask",
+      "type": "boolean"
+     },
+     "layers": {
+      "description": "main and scenarios, a row each.",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 12,
+      "minItems": 1,
+      "title": "Layers",
+      "type": "array"
+     },
+     "month": {
+      "anyOf": [
+       {
+        "maximum": 12.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Month"
+     },
+     "pane": {
+      "default": "",
+      "description": "Which table asks, when a client has several.",
+      "maxLength": 40,
+      "title": "Pane",
+      "type": "string"
+     },
+     "tl": {
+      "default": "canon",
+      "enum": [
+       "canon",
+       "real"
+      ],
+      "title": "Tl",
+      "type": "string"
+     },
+     "watch_s": {
+      "default": 600,
+      "exclusiveMinimum": 0.0,
+      "maximum": 86400.0,
+      "title": "Watch S",
+      "type": "number"
+     },
+     "year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year"
+     }
+    },
+    "required": [
+     "layers"
+    ],
+    "title": "OptionsRowsIn",
+    "type": "object"
+   },
+   "OptionsStation": {
+    "additionalProperties": false,
+    "properties": {
+     "c_m": {
+      "title": "C M",
+      "type": "number"
+     },
+     "deleted": {
+      "title": "Deleted",
+      "type": "boolean"
+     },
+     "depth_m": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Ground minus rail at the platform centre (below 0 above ground).",
+      "title": "Depth M"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "platform_id": {
+      "title": "Platform Id",
+      "type": "string"
+     },
+     "type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Type"
+     }
+    },
+    "required": [
+     "platform_id",
+     "name",
+     "c_m",
+     "depth_m",
+     "type",
+     "deleted"
+    ],
+    "title": "OptionsStation",
+    "type": "object"
+   },
+   "OptionsSummary": {
+    "additionalProperties": false,
+    "properties": {
+     "deepest": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OptionsDeepest"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "highest": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OptionsHighest"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "len": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "description": "Metres of line by drawn structure type.",
+      "title": "Len",
+      "type": "object"
+     },
+     "maxG": {
+      "description": "The steepest straight between bends, per mille; the sign is that of rising chainage.",
+      "title": "Maxg",
+      "type": "number"
+     },
+     "maxGc": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Maxgc"
+     },
+     "sumps": {
+      "title": "Sumps",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "len",
+     "maxG",
+     "maxGc",
+     "deepest",
+     "highest",
+     "sumps"
+    ],
+    "title": "OptionsSummary",
+    "type": "object"
+   },
+   "OptionsTimes": {
+    "additionalProperties": false,
+    "description": "``options_times/0``: the members of a route's saved run the options table shows.",
+    "properties": {
+     "contract": {
+      "const": "options_times/0",
+      "title": "Contract",
+      "type": "string"
+     },
+     "curves": {
+      "description": "The curves the run uses, each [c0_m, c1_m, radius_m].",
+      "items": {
+       "maxItems": 3,
+       "minItems": 3,
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      "title": "Curves",
+      "type": "array"
+     },
+     "directions": {
+      "items": {
+       "$ref": "#/components/schemas/OptionsDirection"
+      },
+      "title": "Directions",
+      "type": "array"
+     },
+     "era": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Era"
+     },
+     "round_trip_s": {
+      "title": "Round Trip S",
+      "type": "number"
+     },
+     "train": {
+      "title": "Train",
+      "type": "string"
+     },
+     "year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Year"
+     }
+    },
+    "required": [
+     "contract",
+     "year",
+     "era",
+     "train",
+     "directions",
+     "round_trip_s",
+     "curves"
+    ],
+    "title": "OptionsTimes",
+    "type": "object"
+   },
+   "OptionsTimesCell": {
+    "additionalProperties": false,
+    "properties": {
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OptionsTimes"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Why, in plain words; null unless state is error.",
+      "title": "Error"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The result data is the meta of; null when there is no data.",
+      "title": "Key"
+     },
+     "state": {
+      "description": "ok: current. updating: the last known value, a new one on its way. pending: none yet. error: it could not be worked out, see error.",
+      "enum": [
+       "ok",
+       "updating",
+       "pending",
+       "error"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "state",
+     "key",
+     "error",
+     "data"
+    ],
+    "title": "OptionsTimesCell",
+    "type": "object"
+   },
    "PatchOp": {
     "additionalProperties": false,
     "description": "One RFC 6902 operation; paths are relative to the body (``/data/pvi/3/z_m``).",
@@ -7321,6 +8095,113 @@
     "summary": "The data tiers: missing, partial or present",
     "tags": [
      "meta"
+    ]
+   }
+  },
+  "/api/v1/x/options/routes/{route_id}/release": {
+   "post": {
+    "operationId": "x_options_release",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "route_id",
+      "required": true,
+      "schema": {
+       "title": "Route Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OptionsReleaseIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "a problem (RFC 9457)"
+     }
+    },
+    "summary": "Rows this tab no longer shows",
+    "tags": [
+     "options"
+    ]
+   }
+  },
+  "/api/v1/x/options/routes/{route_id}/rows": {
+   "post": {
+    "operationId": "x_options_rows",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "route_id",
+      "required": true,
+      "schema": {
+       "title": "Route Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OptionsRowsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OptionsRows"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "a problem (RFC 9457)"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      },
+      "description": "a problem (RFC 9457)"
+     }
+    },
+    "summary": "One line in several scenarios, a row each",
+    "tags": [
+     "options"
     ]
    }
   },

@@ -7,6 +7,18 @@
 // is folded and filtered, kept for the session.
 
 import type { SectionSolveInput, SolvedSection, StationFact } from "@cr/engine/contract";
+import {
+  figure,
+  fromSheet,
+  issueCounts,
+  issueCountsText,
+  type LineSummary,
+  listedBySolve,
+  liveStationsText,
+  type RunFacts,
+  severityOf,
+  valueText,
+} from "../../core/figures.ts";
 import type { Units } from "../../core/units.ts";
 import { flagText, fmtCh, fmtG, fmtGap, SEV_COLOURS, TYPES, typeColour } from "./drawing.ts";
 import { issueText, type Words, wordsIn } from "./solved.ts";
@@ -69,17 +81,6 @@ export interface IssueRow {
   station?: string;
   stationKind?: string;
 }
-
-const SEV_OF = { error: "error", warn: "warn", info: "note" } as const;
-
-/** The station flags the whole solve lists itself (its Tunnel method and Unbuildable findings, as the old page did):
- * from station.facts@1 they are left out of the list once the whole solve is in, so no finding is listed twice. */
-const SOLVE_LISTS = new Set([
-  "station_tbm_before_phase_3",
-  "station_box_past_cc_max",
-  "station_mined_in_box_stretch",
-  "station_box_roof_out_of_ground",
-]);
 
 /** The old page's names of the access types (ACCESS 467-477). */
 const ACCESS_LABEL: Record<string, string> = {
@@ -167,7 +168,7 @@ export function issueRows(
     out.push({
       key: `s${i}`,
       page: f.page,
-      sev: SEV_OF[f.sev],
+      sev: severityOf(f.sev),
       c: f.c,
       text: issueText(f, w),
       rule: f.rule,
@@ -188,14 +189,14 @@ export function issueRows(
   for (const s of facts ?? []) {
     if (s.deleted) continue;
     s.flags.forEach((f, j) => {
-      if (solved && SOLVE_LISTS.has(f.kind)) return;
+      if (listedBySolve(f.kind, solved !== null)) return;
       const text =
         stationIssueText(f, name(s.platform_id), w, name, (p) => cOf.get(p) ?? null, s.c_m) ??
         `${name(s.platform_id)}: ${flagText(f, units, name)}`;
       out.push({
         key: `f${s.platform_id}:${j}`,
         page: stationPage(f.kind),
-        sev: SEV_OF[f.sev as keyof typeof SEV_OF] ?? "note",
+        sev: severityOf(f.sev),
         c: s.c_m,
         text,
         rule: f.rule,
@@ -256,6 +257,10 @@ export interface LineCtx {
   solved: SolvedSection | null;
   ssi: SectionSolveInput | null;
   facts: readonly StationFact[] | null;
+  /** The run shown (the draft's, else the saved one), for the tightest curve; null while there is none. */
+  run?: RunFacts | null;
+  /** The run is being worked out (its curve says so until it lands). */
+  runWaits?: boolean;
   name(pid: string): string;
   ready: boolean;
   canEdit: boolean;
@@ -338,16 +343,9 @@ export function buildLinePanel(c: LineCtx): HTMLElement {
   const fz = (m: number | null | undefined, d = 1) => (m == null || !Number.isFinite(m) ? "–" : u.format(m, "m", d));
   const lu = u.label("m");
   const s = c.solved;
-  const sm = s?.summary as
-    | {
-        len: Record<string, number>;
-        maxG: number;
-        maxGc?: number;
-        deepest?: { d: number; c: number };
-        highest?: { h: number; c: number };
-        sumps: number;
-      }
-    | undefined;
+  const sm = s?.summary as LineSummary | undefined;
+  // the figures the options table shows too, from the one definition of each (core/figures.ts)
+  const lf = fromSheet({ solved: s, facts: c.facts, run: c.run ?? null });
 
   // ---- the line summary and the type table (2875-2884)
   const kv = el("dl", { cls: "lp-kv", testid: "line-summary" });
@@ -356,23 +354,38 @@ export function buildLinePanel(c: LineCtx): HTMLElement {
     if (colour) dd.style.color = colour;
     kv.append(el("dt", { textContent: k }), dd);
   };
+  /** A figure's row; none while it has no value. */
+  const figureRow = (id: string, colour?: string) => {
+    const f = figure(id);
+    const t = f && (valueText(f, lf, u)?.text ?? (f.half === "times" && c.runWaits ? "working out" : null));
+    if (!f || !t) return;
+    row(f.label, t, colour);
+    const dd = kv.lastElementChild as HTMLElement;
+    const dt = dd.previousElementSibling as HTMLElement;
+    dd.dataset.figure = id;
+    dt.title = f.what;
+    if (f.sub) dt.append(el("small", { cls: "lp-sub", textContent: f.sub }));
+  };
   row("Length", `${(c.length / 1000).toFixed(2)} km`);
-  row("Stations", `${c.liveStations}${c.removed ? `, ${c.removed} removed` : ""}`);
+  row("Stations", liveStationsText(c.liveStations, c.removed));
   if (sm) {
     const over = s?.over ?? [];
-    row(
-      "Steepest grade",
-      `${fmtG(sm.maxG)}${sm.maxGc != null ? ` at ${fmtCh(sm.maxGc)}` : ""}`,
+    figureRow(
+      "grade",
       over.some((o) => o.sev === "error") ? SEV_COLOURS.error : over.length ? SEV_COLOURS.warn : undefined,
     );
-    if (sm.deepest) row("Deepest rail", `${fz(sm.deepest.d)} ${lu} below, ${fmtCh(sm.deepest.c)}`);
+    figureRow("curve");
+    figureRow("deepest_rail");
     if (sm.highest)
       row(
         "Highest rail",
         sm.highest.h > 0 ? `${fz(sm.highest.h)} ${lu} above, ${fmtCh(sm.highest.c)}` : "none above ground",
       );
+    figureRow("deepest_station");
+    figureRow("mean_depth");
     row("Tunnel low points (sumps)", String(sm.sumps));
   } else row("Structure", "solving…");
+  const figureText = (id: string) => valueText(figure(id) as NonNullable<ReturnType<typeof figure>>, lf, u)?.text ?? "";
   const types = el("div", { cls: "lp-types", testid: "type-table" });
   if (sm)
     for (const [t, info] of Object.entries(TYPES)) {
@@ -383,7 +396,7 @@ export function buildLinePanel(c: LineCtx): HTMLElement {
       r.dataset.type = t;
       types.append(
         r,
-        el("span", { cls: "n", textContent: `${(L / 1000).toFixed(2)} km` }),
+        el("span", { cls: "n", textContent: figureText(`len_${t}`) }),
         el("span", { cls: "n", textContent: `${((100 * L) / Math.max(1, c.length)).toFixed(0)}%` }),
       );
     }
@@ -407,16 +420,11 @@ export function buildLinePanel(c: LineCtx): HTMLElement {
   const hide = hiddenFilters();
   const mine = all.filter((x) => x.grp !== "pending");
   const pend = all.filter((x) => x.grp === "pending");
-  const ns = { error: 0, warn: 0, note: 0 };
-  for (const x of mine) ns[x.sev]++;
+  const ns = issueCounts(lf.flags ?? [], s !== null);
   const counts = el("p", {
     cls: "lp-hint",
     testid: "issue-counts",
-    textContent: all.length
-      ? `${ns.error} errors · ${ns.warn} warnings · ${ns.note} notes${pend.length ? ` · ${pend.length} crossings with lines not set yet` : ""}`
-      : s
-        ? "No design flags"
-        : "The issues follow the whole solve.",
+    textContent: all.length ? issueCountsText(ns) : s ? "No design flags" : "The issues follow the whole solve.",
   });
   const chip = (f: string, label: string, n: number, colour: string) => {
     const b = el("button", { type: "button", cls: "iss-chip", title: "Show or hide" });

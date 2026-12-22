@@ -6,7 +6,7 @@ import type { DockviewApi, DockviewReadyEvent, IDockviewPanelProps } from "dockv
 import { DockviewReact, themeDark } from "dockview-react";
 import { useCallback, useEffect, useRef } from "react";
 import type { AppHost } from "../core/host.ts";
-import type { MountedPane, PaneContext } from "../core/plugin.ts";
+import type { MountedPane, PaneContext, PaneDef } from "../core/plugin.ts";
 import { layoutSaver, type SaveApi } from "./layout_save.ts";
 import {
   isMaximiseKey,
@@ -64,6 +64,34 @@ export function defaultLayout(api: DockviewApi, has: (id: string) => boolean): v
       /* a layout without these panes keeps dockview's split */
     }
   }
+}
+
+/** Open a pane, or bring the open one forward. A pane with a place opens beside its neighbour, and is never left
+ * behind a maximised one. */
+export function openPanel(api: DockviewApi, def: PaneDef, params: Record<string, unknown> = {}): void {
+  const existing = api.getPanel(def.id);
+  if (def.place && api.hasMaximizedGroup() && !existing?.api.isMaximized()) api.exitMaximizedGroup();
+  if (existing) {
+    existing.api.setActive();
+    if (Object.keys(params).length) existing.api.updateParameters({ ...(existing.params ?? {}), ...params });
+    return;
+  }
+  const beside = def.place && api.getPanel(def.place.beside);
+  const upright = def.place?.direction === "above" || def.place?.direction === "below";
+  api.addPanel({
+    id: def.id,
+    component: "pane",
+    title: def.title,
+    params: { paneId: def.id, ...params },
+    ...(def.place && beside
+      ? {
+          position: { referencePanel: beside, direction: def.place.direction },
+          ...(upright
+            ? { initialHeight: Math.round(beside.group.height * def.place.share) }
+            : { initialWidth: Math.round(beside.group.width * def.place.share) }),
+        }
+      : {}),
+  });
 }
 
 function PaneHost(props: IDockviewPanelProps<PaneParams> & { host: AppHost }) {
@@ -191,6 +219,10 @@ export function Dock({ host, workspace }: { host: AppHost; workspace: string }) 
         event.api.clear();
       }
       if (!restored) defaultLayout(event.api, has);
+      // a link that names what a pane shows opens the pane
+      for (const { def } of host.registry.panes.values())
+        if (def.urlParam && host.store.getState().extra[def.urlParam] && !event.api.getPanel(def.id))
+          openPanel(event.api, def);
       // A pane maximised earlier in this session is maximised again (a reload keeps it; a new session does not).
       const kept = keptMaximised(workspace);
       const keptPanel = kept ? event.api.getPanel(kept) : undefined;
@@ -224,19 +256,8 @@ export function Dock({ host, workspace }: { host: AppHost; workspace: string }) 
         if (m.type !== "open") return;
         const api = apiRef.current;
         if (!api || !host.registry.panes.has(m.pane)) return;
-        const existing = api.getPanel(m.pane);
-        if (existing) {
-          existing.api.setActive();
-          if (Object.keys(m.params).length) existing.api.updateParameters({ ...(existing.params ?? {}), ...m.params });
-          return;
-        }
         const def = host.registry.pane(m.pane);
-        api.addPanel({
-          id: m.pane,
-          component: "pane",
-          title: def?.title ?? m.pane,
-          params: { paneId: m.pane, ...m.params },
-        });
+        if (def) openPanel(api, def, m.params);
       }),
     [host, workspace],
   );

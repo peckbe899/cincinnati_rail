@@ -126,4 +126,42 @@ describe("URL codec", () => {
     expect(urlState(store.getState())).toMatchObject({ layer: "try", tl: "real", sel: null, c: null });
     unbind();
   });
+
+  it("Back and Forward leave a parameter that is no step as it is, and write it into the entry they reach", () => {
+    const calls: [string, string][] = [];
+    const listeners = new Set<() => void>();
+    const win: UrlWindow = {
+      location: { href: "http://hub.test/w/design?opt=S6,main,a" },
+      history: {
+        pushState: (_d, _u, url) => calls.push(["push", String(url)]),
+        replaceState: (_d, _u, url) => calls.push(["replace", String(url)]),
+      },
+      addEventListener: (_t, fn) => void listeners.add(fn),
+      removeEventListener: (_t, fn) => void listeners.delete(fn),
+    };
+    const canon = (href: string) => formatUrl(parseUrl(href));
+    const back = (href: string) => {
+      calls.length = 0;
+      win.location.href = `http://hub.test${href}`;
+      for (const fn of listeners) fn();
+    };
+    const store = createAppStore();
+    const unbind = bindUrl(store, win, () => [{ name: "opt", kept: true }, { name: "band" }]);
+    // the link that opened the page counts
+    expect(store.getState().extra.opt).toBe("S6,main,a");
+    store.getState().update({ layer: "a" });
+    store.getState().update({ extra: { opt: "S6,main,a,b" } }, "replace");
+    back("/w/design?band=rail&opt=S6,main,a");
+    expect(store.getState()).toMatchObject({ layer: "main", extra: { opt: "S6,main,a,b", band: "rail" } });
+    expect(calls).toEqual([["replace", canon("/w/design?band=rail&opt=S6,main,a,b")]]);
+    // gone, it does not come back
+    store.getState().update({ extra: {} }, "replace");
+    back("/w/design?layer=a&opt=S6,main,a");
+    expect(store.getState()).toMatchObject({ layer: "a", extra: {} });
+    expect(calls).toEqual([["replace", canon("/w/design?layer=a")]]);
+    // and an entry that already agrees is left alone
+    back("/w/design");
+    expect(calls).toEqual([]);
+    unbind();
+  });
 });

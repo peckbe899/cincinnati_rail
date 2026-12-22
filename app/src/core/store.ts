@@ -64,14 +64,22 @@ export interface UrlWindow {
 
 /**
  * Keep the store and the window's URL in step. The store is first set from the URL (with the plugins' parameter
- * aliases), then each change writes the canonical URL. Returns the unbind function.
+ * aliases), then each change writes the canonical URL. Back and Forward read the entry they reach, but for the
+ * parameters that are kept: those stay as they are and are written into it. Returns the unbind function.
  */
 export function bindUrl(store: AppStore, win: UrlWindow, params: () => Iterable<UrlParamDef> = () => []): () => void {
   let writing = false;
-  const read = () => {
+  const read = (kept: readonly string[] = []) => {
     writing = true;
     try {
-      store.getState().update(parseUrl(win.location.href, { params: params() }), "replace");
+      const next = parseUrl(win.location.href, { params: params() });
+      const was = store.getState().extra;
+      for (const k of kept) {
+        const v = was[k];
+        if (v === undefined) delete next.extra[k];
+        else next.extra[k] = v;
+      }
+      store.getState().update(next, "replace");
     } finally {
       writing = false;
     }
@@ -90,8 +98,9 @@ export function bindUrl(store: AppStore, win: UrlWindow, params: () => Iterable<
     else win.history.replaceState(null, "", next);
   });
   const onPop = () => {
-    read();
+    read([...params()].filter((p) => p.kept).map((p) => p.name));
     last = formatUrl(urlState(store.getState()));
+    if (formatUrl(parseUrl(win.location.href, { params: params() })) !== last) win.history.replaceState(null, "", last);
   };
   win.addEventListener("popstate", onPop);
   return () => {

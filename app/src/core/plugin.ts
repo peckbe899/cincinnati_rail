@@ -69,6 +69,11 @@ export interface PaneDef {
   title: string;
   /** Whether this pane can show the selection (the shell offers it on select). */
   accepts?(sel: Selection): boolean;
+  /** Where a pane that is not in the default layout opens: beside another pane, with a share of its room. Without
+   * it, or without that pane, it opens as the dock puts it. */
+  place?: { beside: string; direction: "above" | "below" | "left" | "right"; share: number };
+  /** A URL parameter that means the pane is open: the dock opens it at the start when the URL has it. */
+  urlParam?: string;
   /** Draw into el, which the shell owns. Any framework or none. */
   mount(el: HTMLElement, ctx: PaneContext): Promise<MountedPane>;
 }
@@ -246,6 +251,8 @@ export interface KeyBinding {
 export interface UrlParamDef {
   name: string;
   aliases?: string[];
+  /** What a pane shows, not a step: Back and Forward leave it as it is now, set or not. */
+  kept?: boolean;
 }
 
 /** How a kind shows in the app: a label for its records and per-field widget hints for the inspector. */

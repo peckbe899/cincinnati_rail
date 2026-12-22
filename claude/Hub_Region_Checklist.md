@@ -271,13 +271,38 @@ Increment 2 (next, in order; spec section 11):
   the hub's curves may stay fitted to the drawn path until 2.1.14 (Line 1 is -5.2 % on them, +0.6 % on the KMZ's);
   (4) register `ground.source`, `ground.sample_window_m` and the `railsim.*` params and `run.*` rule ids of plan
   section 5.
-- [ ] I2.1b **Options table, Metro only** (moved up from 2.6.2 by Ben, 22 Dec; starts once I2.1 is settled). A pinned
+- [x] I2.1b **Options table, Metro only** (moved up from 2.6.2 by Ben, 22 Dec; starts once I2.1 is settled). A pinned
   base and two or more scenarios of one line, a row each: run time each way, average speed, steepest grade, tightest
   curve, station depths, length by structure type, open issues; each cell the value and its difference from the base,
   with the better direction stated per column and differences under a threshold left plain; a click opens that scenario
   on the sheet. No total score. Detail: `claude/hub_maps/kpf_ideas.md` feature 1. Riders, flows and the compare pane
   for every other view stay in 2.6.2. Gate: three Line 6 scenarios side by side, every figure equal to what the line
   sheet shows for that scenario, nothing recomputed that has not changed.
+  Built (22 Dec; plan `claude/hub_maps/i21b_plan.md`, how to use it in `region/README.md`): a pane under the line
+  sheet, by scenario or by station, with columns to pick, Copy and CSV. Two small jobs a row (`options.times`,
+  `options.design`) copy members out of results the hub already keeps; the figures are made in one place
+  (`app/src/core/figures.ts`) that the sheet's panels use too. The table asks once and then follows the hub's events.
+  A save marks every row it may move at once, and no difference is shown while either side of it is being worked out.
+  Gate, passed 22 Dec (`app/e2e/options.spec.ts` on a fresh hub, 7 of 7): main and three Line 6 scenarios side by side;
+  every figure and every station depth equals the text the sheet shows for that scenario, in metres and in feet; runs
+  started: main 1, first 1, second 1, third 0 (it is the same as main on this line); closed and opened again, no job
+  at all; an edit works out its own scenario alone.
+  Measured on the build container, fresh hub (budget in brackets): main and 3 scenarios from cold 9.7 to 10.8 s (15);
+  12 rows from cold about 23.6 s (60, for 11 rows); the table's request with 12 rows 34 ms at the median, 48 at the
+  95th percentile (50); opened warm 191 ms, at most 222 (300); redrawn on another base 9.8 ms, at most 11.1 (16); a
+  saved edit marks its row 10 to 14 ms after the save's answer (up to 204 ms in a full test run) and has its new
+  values in 1.4 to 2.5 s, 9 to 25 ms after its last job (500); hub start with a 12 row table left open 2.4 s; idle,
+  no polling and about 2 % of one core.
+  Three timing tests fail now and then, on commit 05c7014 as well as here: `sheet.spec.ts` "second context updates
+  within 1 s" (2 of 60 on commit 05c7014, 3 of 30 here) and `test_editing_stays_smooth_while_a_background_import_runs`
+  (0.2 s; passes alone, can fail when run after other test folders: 278 ms on 05c7014, 260 to 316 ms here),
+  and `test_list_10k_resolves_under_200ms` (1 of 12 on 05c7014, 1 of 12 here). The 16 ms solve check in
+  `sheet.spec.ts` stays flaky as before.
+  Open, for Ben: the differences that are coloured (trip 5 s, speed 0.2 km/h, grade 0.5 per mille, curve 5 m, any
+  error or warning) are proposals; whether a shallower station is better (now neither). Also open: just after a hub
+  start the first opening of the table took 1.5 to 2.8 s, and the rows of a table that was open read "updating" for
+  about 11 s (12 rows) while the hub checks them, though nothing is worked out again; station figures are left out on
+  lines whose sheet draws a design other than the saved one (seen on Lines 10 and 2b).
 - [ ] I2.2 Engine ports: `reframeDoc`, `defaultAlign`, the level solver rewritten, the structure solver from the
   registry with rule ids, flags as data; zero unexplained differences on the 16 Metro routes.
 - [ ] I2.3 Review-queue actions in the app (resolve, rebase, promote); the three params the

@@ -33,6 +33,7 @@ stops, the engine pool closes, the WAL is checkpointed with TRUNCATE, the store 
 from __future__ import annotations
 
 import contextlib
+import gc
 import logging
 import signal
 import sys
@@ -484,6 +485,9 @@ class Serve:
             self._say("serving", f"{self.url}  (Ctrl+C stops)")
             if self.browser:
                 threading.Thread(target=self._open_browser, name="browser", daemon=True).start()
+            # the code and the models loaded by now stay for good: a full collection need not walk them each time
+            gc.collect()
+            gc.freeze()
             self.server.run()
         finally:
             self.shutdown()

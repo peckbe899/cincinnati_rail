@@ -49,6 +49,18 @@ new epoch (a restore, even one followed by new writes before the next poll), an 
 pruned past the cursor re-plans every watched goal, because what changed is unknown. The epoch is remembered in
 memory, so a restore made while no scheduler runs is caught by the other two checks only.
 
+**Asking** (``ask``, ``release``, ``peek``; the options table). A request that must not plan asks for many goals at
+once: they are watched, and each that is not current goes to the background planner, the first view asked before the
+next. An asked goal is told of whatever way it settles, by a ``result`` event: also when its key came out the same,
+when its plan failed, when what it needs ran again and gave the same answer, and when what it needs failed (its own
+goal then still holds the last answer, so ``peek`` looks at the goals it stands on too). After any ``job`` event in a
+view, each goal asked for in that view sends one once it stands still. The monitor sends those the commits do not; with
+nothing asked it looks at nothing. An input that was refused (an ``Invalid``, such as a grade the train cannot climb)
+is not tried again by an ask; any other failure is. As soon as a write (or a changed file, or a restore) is seen to
+touch an asked goal or one it stands on, and before anything is planned, the goal's ``result`` event of status
+``stale`` says that its answer may move; the event of how it settles follows, whatever came of it. A row that is let go
+(``release``) by all who asked for it runs out in a minute, behind everything else, with what only it stood on.
+
 **Leases.** A running job holds a lease (30 s) renewed by a heartbeat (every 5 s) while its scheduler is running or
 committing it. A lease that expires (its scheduler died, or could not record the job's end) re-queues the job, at
 most ``max_requeue`` (2) times, then the job fails.
@@ -62,9 +74,12 @@ from __future__ import annotations
 import collections
 import contextlib
 import heapq
+import importlib
 import itertools
 import json
 import logging
+import re
+import sys
 import threading
 import time
 import traceback
@@ -75,7 +90,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from region.core import fsio, ids, paths
-from region.core.errors import EngineUnavailable, HubError, NotFound
+from region.core.errors import EngineUnavailable, HubError, Invalid, NotFound
 from region.core.log import log_context
 from region.core.protocols import EngineClient, Output, Store, parse_ref, ref_job
 from region.core.view import View
@@ -95,6 +110,17 @@ ACTIVE = ("queued", "running")
 BACKGROUND_WAIT_S = 10.0
 """The longest the background waits for the foreground at a time (a foreground that never frees cannot starve it)."""
 FINAL = ("done", "failed", "cancelled")
+MOVING = ("queued", "running", "waiting")
+"""The states of a goal whose answer is being worked on."""
+FAILED = ("error", "cancelled")
+ASK_PRIORITY = 4
+RELEASED_PRIORITY = 9
+RELEASED_S = 60.0
+"""How long a goal nobody asks for any more is still kept: a table closed and opened again finds its rows current."""
+ASK_LOOK_S = 1.0
+"""How often the monitor looks again at an asked goal that is still moving, when no event says something changed."""
+_RAISED = re.compile(r"^((?:\w+\.)*)([A-Za-z_]\w*): (.+)$")
+"""The last line of a traceback: the error's module and class, and its words."""
 EventSink = Callable[[str, dict[str, Any]], None]
 
 
@@ -141,6 +167,39 @@ def changed_ranges(old: dict[str, np.ndarray], new: dict[str, np.ndarray], c0: f
         prev = i
     out.append([float(c0 + start * step), float(c0 + prev * step)])
     return out
+
+
+def _said(text: str) -> tuple[str, bool]:
+    """The words of a failed run's error, without the class it was raised as, and whether it was raised because the
+    inputs were refused (an ``Invalid``): then the same inputs are refused again."""
+    lines = text.strip().splitlines()
+    last = lines[-1].strip() if lines else ""
+    m = _RAISED.match(last)
+    if m is None or "Traceback (most recent call last)" not in text:
+        return last, False
+    module, name, words = m[1].rstrip("."), m[2], m[3]
+    mod = sys.modules.get(module)
+    if mod is None and module.startswith("region."):
+        with contextlib.suppress(Exception):
+            mod = importlib.import_module(module)
+    cls = getattr(mod, name, None)
+    refused = isinstance(cls, type) and issubclass(cls, Invalid)
+    # a KeyError's words are only the key: they say nothing without its name
+    return (words if refused or not words.startswith(("'", '"')) else last), refused
+
+
+@dataclass
+class _Asked:
+    """One asked goal: until when each asker wants it, what its listeners heard last (``(status, key)``), and whether
+    it has been seen moving since."""
+
+    by: dict[str, float]
+    told: tuple[str, str | None] | None = None
+    moving: bool = False
+
+    @property
+    def expires(self) -> float:
+        return max(self.by.values(), default=0.0)
 
 
 @dataclass
@@ -231,14 +290,23 @@ class Scheduler:
         self._fg_threads: collections.Counter[int] = collections.Counter()
         self._fg_seq = 0
         self._fg_busy_since: float | None = None
-        # background work handed to the background planner: a heap of (priority, n, item)
-        self._later: list[tuple[int, int, tuple]] = []
+        # background work handed to the background planner: a heap of (priority, turn, n, item); turn is n, or the
+        # turn of the item's view while that view is asked for (``ask``: the first view asked is done first)
+        self._later: list[tuple[int, int, int, tuple]] = []
+        self._turns: dict[str, int] = {}
         self._later_n = itertools.count()
         self._later_cond = threading.Condition()
         self._later_busy = False
+        self._later_view: str | None = None  # the view of the item it is on
         self._later_thread: threading.Thread | None = None
         # queued jobs the dispatcher handed to the background planner: not picked again until it has dealt with them
         self._handed: set[str] = set()
+        # asked goals by (type, scope, view token): see ``ask``. _asking: those whose plan is still to be made;
+        # _asked_moved: the views something happened in since the monitor last looked
+        self._asked: dict[tuple[str, str, str], _Asked] = {}
+        self._asking: set[tuple[str, str, str]] = set()
+        self._asked_moved: set[str] = set()
+        self._asked_at = 0.0
         self._bg = threading.local()
         self.planner.pause = self._pause
 
@@ -266,11 +334,12 @@ class Scheduler:
             t.start()
             self._threads.append(t)
         rows = self.cache.query("SELECT * FROM job WHERE state = 'queued' AND key IS NULL")
-        self._drain([("replan_job", dict(r)) for r in rows])
+        self._drain([("replan_job", dict(r)) for r in rows], defer=True)
         # a watched goal is planned again at start: a pull that changed the code (its hash), the engine source
-        # (engine_build) or a file it reads moves its key though no record changed (planning only, so cheap)
+        # (engine_build) or a file it reads moves its key though no record changed. Planning only, but a table open
+        # in the last minutes leaves hundreds of goals: the background's are planned behind, once the hub answers
         try:
-            self.replan_all()
+            self.replan_all(defer=True)
         except Exception:
             log.exception("re-planning the watched goals at start failed; they are re-planned on their next change")
         self._wake.set()
@@ -340,6 +409,23 @@ class Scheduler:
 
     def _emit(self, kind: str, payload: dict[str, Any]) -> None:
         self._events.append((kind, payload))
+        if self._asked:
+            self._hear(kind, payload)
+
+    def _hear(self, kind: str, payload: dict[str, Any]) -> None:
+        """Keep the asked goals' books on an event that goes out: what their listeners know now, and that work began
+        in their view (a listener may have marked its goal as updating on that very event, so an event must follow
+        that says it is over, however short the work was)."""
+        view = payload["view"]
+        self._touch(view)
+        asked = self._asked.get((payload["type"], payload["scope"], view))
+        if kind == "result" and asked is not None:
+            asked.told = (payload["status"], payload["key"] if payload["status"] == "ok" else None)
+            asked.moving = payload["status"] == "stale"
+        elif kind == "job" and payload["state"] in ACTIVE and not any(k[0] == payload["type"] for k in self._asked):
+            for k, a in self._asked.items():
+                if k[2] == view:
+                    a.moving = True
 
     def _flush(self) -> None:
         with self._lock:
@@ -445,6 +531,96 @@ class Scheduler:
             raise
         out = self._drain([("want", plan, int(priority), "goal", None)])
         return out or {"key": plan.key, "state": "queued", "job": None}
+
+    def ask(
+        self,
+        wanted: Iterable[tuple[str, str, View]],
+        priority: int = ASK_PRIORITY,
+        ttl_s: float = 600.0,
+        *,
+        asker: str = "",
+    ) -> None:
+        """Ask for these goals (``(type, scope, view)``) without planning any here: each is watched for ``ttl_s``, and
+        each that is not current (never worked out, its watch run out, failed for a reason other than its inputs) goes
+        to the background planner, the first view first. A current goal is only watched for longer, with the goals it
+        stands on. A goal watched already keeps its priority and its expiry when they are more urgent and later.
+        Every asked goal's ``result`` event comes when it has settled, also with the key it had (see the module doc);
+        ``peek`` says where it stands now. ``asker`` (a browser tab) is who may ``release`` it again."""
+        wanted = list(wanted)
+        for t, _s, _v in wanted:
+            self.registry.get(t)
+        until = now_s() + float(ttl_s)
+        todo: list[tuple[int, tuple[str, str, str]]] = []
+        with self._lock:
+            if self._closed:
+                return
+            with self.cache.tx() as con:
+                for t, s, view in wanted:
+                    k = (t, s, view.token())
+                    old = goals.get(con, *k)
+                    live = old is not None and goals.is_live(old)
+                    pr, expires = int(priority), until
+                    if old is not None and live:
+                        pr = min(pr, int(old["priority"]))  # (one released a moment ago is as urgent as new)
+                        expires = None if old["expires"] is None else max(until, float(old["expires"]))
+                    # what it was before the watch is renewed: a goal whose watch ran out may have moved since
+                    p = self._standing(*k)
+                    goals.upsert(con, *k, priority=pr, watch=True, expires=expires)
+                    asked = self._asked.setdefault(k, _Asked({}))
+                    asked.by[asker] = max(asked.by.get(asker, 0.0), until)
+                    if k in self._asking:
+                        continue
+                    if old is not None and live and self._keep(con, k, old, p, pr, expires):
+                        asked.moving = p["state"] in ("updating", "pending")
+                        asked.told = None if asked.moving else (p["state"], p["key"])
+                        continue
+                    self._asking.add(k)
+                    asked.told, asked.moving = None, True
+                    todo.append((pr, k))
+        with self._later_cond:
+            queued = {self._item_view(e[3]) for e in self._later}
+            for _pr, k in todo:
+                if k[2] not in queued:
+                    self._turns[k[2]] = next(self._later_n)
+                    queued.add(k[2])
+        for pr, k in todo:
+            self._defer(pr, ("ask", k, pr))
+
+    def release(self, wanted: Iterable[tuple[str, str, View]], *, asker: str = "") -> None:
+        """``asker`` no longer wants these goals. One that nobody else asked for is kept for ``RELEASED_S`` more, behind
+        all other work, and so is each goal it stands on that nothing else watched in its view needs."""
+        now = now_s()
+        with self._lock:
+            if self._closed:
+                return
+            gone: dict[str, set[tuple[str, str]]] = {}
+            for t, s, view in wanted:
+                k = (t, s, view.token())
+                asked = self._asked.get(k)
+                if asked is None or asked.by.pop(asker, None) is None or asked.expires > now:
+                    continue
+                del self._asked[k]
+                gone.setdefault(k[2], set()).add((t, s))
+            if not gone:
+                return
+            with self.cache.tx() as con:
+                for view_token, own in gone.items():
+                    goals.let_go(con, view_token, own, priority=RELEASED_PRIORITY, expires=now + RELEASED_S)
+
+    def peek(self, type: str, scope: str, view: View) -> dict[str, Any]:
+        """Where a goal stands, from the cache alone (no plan, no job): ``{"state", "key", "error"}``. ``ok``: ``key``
+        is current. ``updating``: ``key`` is the last answer and a new one is on its way, or nobody watches it, so
+        it may have moved. ``pending``: no answer yet. ``error``: it could not be worked out, ``error`` says why in the
+        words of what failed first."""
+        k = (type, scope, view.token())
+        with self._lock:
+            p = self._standing(*k)
+            if p["state"] == "ok" and (self._behind() or k[2] in self._to_plan()):
+                p["state"] = "updating"  # something was written, and whether it moves this goal is not known yet
+            asked = self._asked.get(k)
+            if asked is not None and p["state"] in ("updating", "pending"):
+                asked.moving = True  # whoever reads this now waits for the event that ends it
+            return p
 
     def ensure_watched(self, type: str, scope: str, view: View, priority: int = 5) -> bool:
         """Watch ``(type, scope, view)`` for ever unless it is watched already (a pane's priority and the goal's
@@ -558,14 +734,18 @@ class Scheduler:
         """Re-plan the watched goals that depend on ``refs`` (``file:`` refs after a file changed, for example)."""
         refs = set(refs)
         params = any(parse_ref(r)[0] == "param" for r in refs)
-        self._drain(self._affected(refs, set(), set(), params), defer=True)
+        items = self._affected(refs, set(), set(), params)
+        self._doubt(items)
+        self._drain(items, defer=True)
 
     def replan_all(self, *, defer: bool = False) -> None:
-        """Re-plan every watched goal (after the outbox was reset, a restore or a new server epoch). With ``defer``
-        (the invalidator) the background goals go to the background planner."""
+        """Re-plan every watched goal (at start, after the outbox was reset, a restore or a new server epoch). With
+        ``defer`` the background goals go to the background planner."""
         with self._lock, self.cache.tx() as con:
             found = goals.watched(con)
-        self._drain([("replan", g, "resync") for g in found], defer=defer)
+        items: list[tuple] = [("replan", g, "resync") for g in found]
+        self._doubt(items)
+        self._drain(items, defer=defer)
 
     def evict(self, max_bytes: int) -> dict[str, int]:
         """LRU eviction down to ``max_bytes`` of blobs, sparing pinned goals; then drop dependency rows of keys
@@ -651,6 +831,209 @@ class Scheduler:
                 "AND key NOT IN (SELECT latest_key FROM goal WHERE latest_key IS NOT NULL)"
             )
 
+    # --------------------------------------------------------------------------------------------- asked goals
+
+    def _standing(self, t: str, s: str, v: str) -> dict[str, Any]:
+        """``peek``'s answer for a goal (see there)."""
+        g = self.cache.one(
+            "SELECT g.*, r.status AS latest_status FROM goal g LEFT JOIN result r ON r.key = g.latest_key "
+            "WHERE g.type = ? AND g.scope = ? AND g.view = ?",
+            (t, s, v),
+        )
+        last = g["latest_key"] if g is not None and g["latest_status"] == "ok" else None
+        moving = {"state": "updating" if last else "pending", "key": last, "error": None}
+        if g is None or (t, s, v) in self._asking or g["state"] in MOVING:
+            return moving
+        if g["state"] in FAILED:
+            if any(u["state"] in MOVING for u in self._waited_on(g)):
+                return moving
+            return {"state": "error", "key": None, "error": self._cause(g)[0]}
+        if last is None or not goals.is_live(g):
+            return moving
+        chain = goals.chain(self.cache, t, s, v)
+        if any(u["state"] in MOVING for u in chain):
+            return moving
+        for u in chain:
+            if u["state"] in FAILED:
+                up = goals.get(self.cache.con, u["type"], u["scope"], v)
+                return {"state": "error", "key": None, "error": self._cause(up)[0]}
+        return {"state": "ok", "key": last, "error": None}
+
+    def _waited_on(self, g: Any) -> list[dict[str, Any]]:
+        """The goals a failed goal was waiting for when it failed (none when it failed by itself)."""
+        if g["want_key"]:
+            return []
+        job = self.cache.one(
+            "SELECT waiting FROM job WHERE type = ? AND scope = ? AND view = ? ORDER BY id DESC LIMIT 1",
+            (g["type"], g["scope"], g["view"]),
+        )
+        out = []
+        for ref in json.loads(job["waiting"]) if job is not None and job["waiting"] else []:
+            t, s = parse_ref(ref)[1].split("/", 1)
+            up = self.cache.one("SELECT * FROM goal WHERE type = ? AND scope = ? AND view = ?", (t, s, g["view"]))
+            if up is not None:
+                out.append(dict(up))
+        return out
+
+    def _cause(self, g: Any, depth: int = 0) -> tuple[str, bool]:
+        """Why a goal failed, in the words of the job that failed first, and whether that job refused its inputs."""
+        if g is None:
+            return "it could not be worked out", False
+        if g["state"] == "cancelled":
+            return "the work was cancelled", False
+        if g["want_key"]:
+            res = self.cache.one("SELECT error FROM result WHERE key = ? AND status = 'error'", (g["want_key"],))
+            if res is not None and res["error"]:
+                return _said(res["error"])
+        if depth < 20:
+            for u in self._waited_on(g):
+                if u["state"] in FAILED:
+                    return self._cause(u, depth + 1)
+        return str(g["error"] or "it could not be worked out"), False
+
+    def _keep(
+        self, con: Any, k: tuple[str, str, str], g: dict[str, Any], p: dict[str, Any], priority: int, expires: Any
+    ) -> bool:
+        """Whether an asked goal that is watched already needs no plan: it is current, on its way, or its inputs were
+        refused; and every goal it stands on is watched too. Those are then watched as long as it is and are as urgent
+        (they may have been let go a moment ago)."""
+        if p["state"] == "pending" and g["state"] not in MOVING:
+            return False
+        chain = goals.chain(con, *k)
+        if p["state"] == "error":
+            bad: Any = g
+            if g["state"] not in FAILED:
+                u = next((u for u in chain if u["state"] in FAILED), None)
+                bad = goals.get(con, u["type"], u["scope"], k[2]) if u is not None else None
+            if not self._cause(bad)[1]:
+                return False
+        if any(not goals.is_live(u) for u in chain):
+            return False
+        for u in chain:
+            if u["expires"] is not None and (expires is None or u["expires"] < expires):
+                con.execute(
+                    "UPDATE goal SET expires = ? WHERE type = ? AND scope = ? AND view = ?",
+                    (expires, u["type"], u["scope"], k[2]),
+                )
+            if u["priority"] > priority:
+                con.execute(
+                    "UPDATE goal SET priority = ? WHERE type = ? AND scope = ? AND view = ?",
+                    (priority, u["type"], u["scope"], k[2]),
+                )
+                con.execute(
+                    "UPDATE job SET priority = ? WHERE state = 'queued' AND type = ? AND priority > ? "
+                    "AND (key = ? OR (key IS NULL AND scope = ? AND view = ?))",
+                    (priority, u["type"], priority, u["want_key"], u["scope"], k[2]),
+                )
+        return True
+
+    def _behind(self) -> bool:
+        """Whether the invalidator has not yet taken in the newest write."""
+        last_seq = getattr(self.store, "last_seq", None)
+        return self._started and callable(last_seq) and int(self.cache.cursor("invalidator") or 0) < int(last_seq())
+
+    def _to_plan(self) -> set[str | None]:
+        """The views the background planner still has work for."""
+        with self._later_cond:
+            return {self._item_view(e[3]) for e in self._later} | {self._later_view}
+
+    def _touch(self, view: str) -> None:
+        """Something happened to a goal in this view: the monitor looks at its asked goals."""
+        if any(k[2] == view for k in self._asked):
+            self._asked_moved.add(view)
+
+    def _tell_asked(self) -> None:
+        """The monitor's part of ``ask``: send the ``result`` event of each asked goal that settled without one (its
+        key as it was, or a goal it stands on failed), and ask again for one whose upstream was mended since."""
+        if not self._asked:
+            return
+        again: list[tuple[int, tuple[str, str, str]]] = []
+        with self._lock:
+            if self._closed:
+                return
+            slow = time.monotonic() >= self._asked_at
+            if not self._asked_moved and not (slow and any(a.moving for a in self._asked.values())):
+                return
+            if self._finishing or self._behind():
+                return  # what a result or a write leads to is not planned yet: nothing here has settled
+            to_plan = self._to_plan()
+            moved = {v for v in self._asked_moved if v not in to_plan}
+            self._asked_moved -= moved
+            if slow:
+                self._asked_at = time.monotonic() + ASK_LOOK_S
+            now = now_s()
+            for k in [k for k, a in self._asked.items() if a.expires < now and k not in self._asking]:
+                del self._asked[k]
+            for k, asked in self._asked.items():
+                if k[2] in to_plan or (k[2] not in moved and not (slow and asked.moving)):
+                    continue
+                p = self._standing(*k)
+                if p["state"] in ("updating", "pending"):
+                    asked.moving = True
+                    continue
+                if p["state"] == "error":
+                    g = goals.get(self.cache.con, *k)
+                    ups = self._waited_on(g) if g is not None and g["state"] in FAILED else []
+                    if ups and all(u["state"] == "ok" for u in ups):
+                        self._asking.add(k)
+                        asked.moving = True
+                        again.append((int(g["priority"]), k))
+                        continue
+                if asked.moving or asked.told != (p["state"], p["key"]):
+                    self._say(k, p["state"], p["key"])
+            for v in [v for v in self._turns if not any(k[2] == v for k in self._asked)]:
+                self._turns.pop(v, None)
+        for pr, k in again:
+            self._defer(pr, ("ask", k, pr))
+
+    def _doubt(self, items: list[tuple]) -> None:
+        """Goals are about to be planned again (``replan`` items): say so for each asked goal that is one of them or
+        stands on one. Its answer may move, and until the planning gets to it nothing else would tell."""
+        if not self._asked:
+            return
+        moved: dict[str, set[tuple[str, str]]] = {}
+        for item in items:
+            g = item[1]
+            moved.setdefault(g["view"], set()).add((g["type"], g["scope"]))
+        with self._lock:
+            if self._closed:
+                return
+            for k, asked in list(self._asked.items()):
+                here = moved.get(k[2])
+                if not here or (asked.told is not None and asked.told[0] == "stale"):
+                    continue
+                if k[:2] in here or any((u["type"], u["scope"]) in here for u in goals.chain(self.cache, *k)):
+                    self._say(k, "stale", self._standing(*k)["key"])
+        self._flush()
+
+    def _say(self, k: tuple[str, str, str], status: str, key: str | None) -> None:
+        self._emit(
+            "result", {"key": key or "", "type": k[0], "scope": k[1], "view": k[2], "status": status, "changed": []}
+        )
+
+    def _plan_asked(self, k: tuple[str, str, str], priority: int) -> list[tuple]:
+        """The background planner's ``ask`` item: plan the goal and want its key (unless it was let go meanwhile)."""
+        with self._lock:
+            if k not in self._asked:
+                self._asking.discard(k)
+                return []
+        try:
+            plan = self.planner.plan(k[0], k[1], View.parse(k[2]), reuse=True)
+        except Exception as e:
+            with self._lock:
+                self._asking.discard(k)
+                if self._closed:
+                    return []
+                with self.cache.tx() as con:
+                    goals.set_state(con, *k, want_key=None, state="error", error=str(e)[:2000])
+                self._say(k, "error", None)
+            return []
+        with self._lock:
+            try:
+                return [] if self._closed else self._want(plan, priority, "ask", None)[1]
+            finally:
+                self._asking.discard(k)
+
     # ---------------------------------------------------------------------------------------------- the work
 
     def _drain(self, items: list[tuple], *, defer: bool = False, own: int = 0) -> dict[str, Any] | None:
@@ -686,25 +1069,27 @@ class Scheduler:
                     else:
                         work.extend(self._work_item(item))
             except Exception:
+                if self._closed:  # stopped meanwhile: the next start plans the watched goals again
+                    break
                 log.exception("job work item %s failed", kind)
         self._flush()
         self._wake.set()
         return first
 
     def _work_item(self, item: tuple) -> list[tuple]:
-        """One ``upstream``, ``ready``, ``upfailed``, ``replan`` or ``replan_job`` item of ``_drain``; returns the
-        items it leads to."""
+        """One ``upstream``, ``ask``, ``ready``, ``upfailed``, ``replan`` or ``replan_job`` item of ``_drain``; returns
+        the items it leads to."""
         kind = item[0]
         if kind == "upstream":
-            _, utype, uscope, view, priority, down = item
+            _, utype, uscope, view, priority, down, *rest = item
             try:
-                up = self.planner.plan(utype, uscope, view)
+                up = self.planner.plan(utype, uscope, view, reuse=True)
             except Exception as e:
                 return [("upfailed", utype, uscope, view, f"planning {utype}/{uscope} failed: {e}")]
             with self._lock, self.cache.tx() as con:
                 dgoal = goals.get(con, down[0], down[1], down[2]) or {}
                 watch = bool(dgoal.get("watch"))
-                goals.upsert(
+                found = goals.upsert(
                     con,
                     utype,
                     uscope,
@@ -714,7 +1099,11 @@ class Scheduler:
                     expires=dgoal.get("expires") if watch else False,
                     auto=True,
                 )
-            return [("want", up, priority, "upstream", None)]
+            if watch:
+                priority = min(int(priority), int(found["priority"]))  # a pane that watches it does not wait longer
+            return [("want", up, priority, rest[0] if rest else "upstream", None)]
+        if kind == "ask":
+            return self._plan_asked(item[1], int(item[2]))
         if kind == "ready":
             _, rtype, rscope, changed, *rest = item
             return self._ready(rtype, rscope, changed, rest[0] if rest else None)
@@ -726,17 +1115,18 @@ class Scheduler:
             _, g, reason = item
             view = View.parse(g["view"])
             try:
-                plan = self.planner.plan(g["type"], g["scope"], view)
+                plan = self.planner.plan(g["type"], g["scope"], view, reuse=True)
             except Exception as e:
                 log.warning("re-planning %s/%s in %s failed: %s", g["type"], g["scope"], g["view"], e)
                 with self._lock, self.cache.tx() as con:
                     goals.set_state(con, g["type"], g["scope"], g["view"], state="error", error=str(e)[:2000])
+                    self._touch(g["view"])
                 return []
             return [("want", plan, int(g["priority"]), reason, None)]
         if kind == "replan_job":
             _, row = item
             try:
-                plan = self.planner.plan(row["type"], row["scope"], View.parse(row["view"]))
+                plan = self.planner.plan(row["type"], row["scope"], View.parse(row["view"]), reuse=True)
             except Exception as e:
                 self._fail_row(row["id"], f"planning failed: {e}", traceback.format_exc())
                 return []
@@ -747,7 +1137,7 @@ class Scheduler:
     def _item_priority(item: tuple) -> int:
         """The priority a work item is done at (a result that became ready, or a failure, at once)."""
         kind = item[0]
-        if kind == "want":
+        if kind in ("want", "ask"):
             return int(item[2])
         if kind == "upstream":
             return int(item[4])
@@ -756,6 +1146,20 @@ class Scheduler:
         if kind == "replan_job":
             return int(item[1]["priority"])
         return 0
+
+    @staticmethod
+    def _item_view(item: tuple) -> str | None:
+        """The view (its token) a work item is about."""
+        kind = item[0]
+        if kind == "want":
+            return item[1].view.token()
+        if kind == "upstream":
+            return item[3].token()
+        if kind == "ask":
+            return item[1][2]
+        if kind in ("replan", "replan_job"):
+            return item[1]["view"]
+        return None
 
     # ------------------------------------------------------------------------------------------ the foreground
 
@@ -874,7 +1278,9 @@ class Scheduler:
 
     def _defer(self, priority: int, item: tuple) -> None:
         with self._later_cond:
-            heapq.heappush(self._later, (int(priority), next(self._later_n), item))
+            n = next(self._later_n)
+            turn = self._turns.get(self._item_view(item) or "", n) if self._turns else n
+            heapq.heappush(self._later, (int(priority), turn, n, item))
             self._later_cond.notify()
 
     def _hand_on(self, item: tuple, jid: str) -> None:
@@ -912,7 +1318,8 @@ class Scheduler:
             try:
                 self._wait_foreground()
                 with self._later_cond:
-                    item = heapq.heappop(self._later)[2] if self._later else None
+                    item = heapq.heappop(self._later)[3] if self._later else None
+                    self._later_view = self._item_view(item) if item is not None else None
                 if item is not None:
                     try:
                         self._drain([item], defer=True, own=1)
@@ -927,12 +1334,15 @@ class Scheduler:
             finally:
                 with self._later_cond:
                     self._later_busy = False
+                    self._later_view = None
 
     def _want(self, plan: Plan, priority: int, reason: str, reuse: str | None) -> tuple[dict[str, Any], list[tuple]]:
         """Make the plan's goal want its key: a hit, a link to an active job, a new or reused queued job, or a
         waiting job. Called with the lock held. Returns the answer and follow-up work items."""
         t, s, v = plan.type, plan.scope, plan.view.token()
         more: list[tuple] = []
+        if self._asked:
+            self._touch(v)
         with self.cache.tx() as con:
             goal = goals.get(con, t, s, v) or goals.upsert(con, t, s, v, priority=priority)
             if plan.key is None:
@@ -952,14 +1362,15 @@ class Scheduler:
                 down = (t, s, v)
                 for ref in plan.missing:
                     utype, uscope = plan.needs[ref]
-                    more.append(("upstream", utype, uscope, plan.view, priority, down))
+                    # an ask goes on up the chain: what failed there for a passing reason is tried again
+                    more.append(("upstream", utype, uscope, plan.view, priority, down, *([reason] * (reason == "ask"))))
                 more += self._watch_upstreams(con, plan, goal, priority, skip=set(plan.missing))
                 return {"key": None, "state": "queued", "job": jid}, more
 
             more += self._watch_upstreams(con, plan, goal, priority)
 
             key = plan.key
-            res = con.execute("SELECT status, output_hash FROM result WHERE key = ?", (key,)).fetchone()
+            res = con.execute("SELECT status, output_hash, error FROM result WHERE key = ?", (key,)).fetchone()
             if res is not None and res["status"] == "ok":
                 self._supersede(con, t, s, v, keep_key=key, keep_job=reuse)
                 if reuse:
@@ -968,6 +1379,8 @@ class Scheduler:
                 goals.set_state(con, t, s, v, want_key=key, latest_key=key, state="ok", error=None)
                 now = now_s()
                 con.execute("UPDATE result SET last_used = ? WHERE key = ?", (now, key))
+                if prev == key and reason == "ask" and (t, s, v) in self._asked:
+                    self._result_event(t, s, v, key, "ok", prev)
                 if prev != key:
                     prev_hash = None
                     if prev:
@@ -975,21 +1388,27 @@ class Scheduler:
                         prev_hash = r[0] if r else None
                     self._result_event(t, s, v, key, "ok", prev)
                     more.append(("ready", t, s, prev_hash != res["output_hash"], {v}))
+                elif reason in ("upstream", "ask"):
+                    # it landed after the plan of a job that waits for it had looked, and before that job was written
+                    # down as waiting: nobody else tells that job
+                    more.append(("ready", t, s, False, {v}))
                 return {"key": key, "state": "hit", "job": None}, more
 
             active = con.execute(
                 "SELECT * FROM job WHERE type = ? AND key = ? AND state IN ('queued', 'running')", (t, key)
             ).fetchone()
-            if (
-                res is not None
-                and res["status"] == "error"
-                and active is None
-                and reason in ("invalidated", "upstream", "resync")
-                and goal.get("want_key") == key
-            ):
-                # the same inputs failed before; only an explicit submit or watch runs them again
+            failed = res is not None and res["status"] == "error" and active is None
+            before = failed and reason in ("invalidated", "upstream", "resync") and goal.get("want_key") == key
+            if before or (failed and reason == "ask" and _said(str(res["error"] or ""))[1]):
+                # the same inputs failed before; only an explicit submit or watch runs them again (an ask does too,
+                # unless the inputs were refused)
                 if reuse:
                     self._close_row(con, reuse, "failed", "the same inputs failed before")
+                words = str(res["error"] or "").strip().splitlines()[-1:] or ["it failed"]
+                if not before:
+                    goals.set_state(con, t, s, v, want_key=key, state="error", error=words[0][:500])
+                # a job waiting for this one would wait for ever
+                more.append(("upfailed", t, s, plan.view, words[0][:500]))
                 return {"key": key, "state": "queued", "job": None}, more
             self._supersede(con, t, s, v, keep_key=key, keep_job=reuse)
             for ref, h, kind in iter_deps(plan):
@@ -1028,7 +1447,9 @@ class Scheduler:
         re-planned when a ref its own result read changes, or when a watched upstream's output changes (``_ready``);
         a chain that was computed before (for another view, by a submit) has no upstream goals, so without this an
         edit of an upstream's records would never reach the watched goal. An upstream already watched keeps its own
-        priority (the pane in focus watches the rail at 0, the run at 2)."""
+        priority when that is the more urgent (the pane in focus watches the rail at 0, the run at 2); when it is the
+        less urgent (the options table asked before the sheet opened the row) it is an ``upstream`` item too, which
+        makes it and what it needs in turn as urgent as the goal that needs them."""
         if not goal.get("watch"):
             return []
         token = plan.view.token()
@@ -1046,7 +1467,8 @@ class Scheduler:
                         "UPDATE goal SET expires = ?, updated = ? WHERE type = ? AND scope = ? AND view = ?",
                         (expires, now_iso(), utype, uscope, token),
                     )
-                continue
+                if int(ug["priority"]) <= int(priority):
+                    continue
             out.append(("upstream", utype, uscope, plan.view, priority, down))
         return out
 
@@ -1242,7 +1664,7 @@ class Scheduler:
         jid = pick["id"]
         if plan is None or plan.key != pick["key"]:
             try:
-                plan = self.planner.plan(pick["type"], pick["scope"], View.parse(pick["view"]))
+                plan = self.planner.plan(pick["type"], pick["scope"], View.parse(pick["view"]), reuse=True)
             except Exception as e:
                 self._fail_row(jid, f"planning failed: {e}", traceback.format_exc())
                 return True
@@ -1490,7 +1912,7 @@ class Scheduler:
         jt = self.registry.get(t)
         enc = encode_output(output)
         view = View.parse(v)
-        replan = self.planner.plan(t, s, view)
+        replan = self.planner.plan(t, s, view, reuse=True)  # the kept plan while nothing it read has moved
         own_valid = replan.key == key
         truth = getattr(jt, "effect", None) == "truth"
         valid = own_valid
@@ -1505,7 +1927,7 @@ class Scheduler:
             others = [g for g in goals.wanting(con, t, key) if not (g["scope"] == s and g["view"] == v)]
         for g in others:
             try:
-                p = self.planner.plan(t, g["scope"], View.parse(g["view"]))
+                p = self.planner.plan(t, g["scope"], View.parse(g["view"]), reuse=True)
             except Exception as e:
                 log.warning("re-planning %s/%s in %s failed: %s", t, g["scope"], g["view"], e)
                 continue
@@ -1658,6 +2080,7 @@ class Scheduler:
         while not self._stopping.wait(tick):
             try:
                 self._check_timeouts()
+                self._tell_asked()
                 if time.monotonic() >= next_beat:
                     self._heartbeat()
                     self._sweep_leases()
@@ -1878,6 +2301,7 @@ class Scheduler:
             params = PARAM_KIND in kinds or PARAM_KIND in bulk
             items = self._affected(rec_refs, kinds, bulk, params, by_kind=by_kind, layers=layers)
             if items:
+                self._doubt(items)
                 self._drain(items, defer=True)
             cursor = int(events[-1]["seq"])
             self.cache.set_cursor("invalidator", cursor)

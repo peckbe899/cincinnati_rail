@@ -22,6 +22,11 @@ def get(con: sqlite3.Connection, type: str, scope: str, view: str) -> dict[str, 
     return dict(row) if row is not None else None
 
 
+def is_live(row: dict[str, Any] | sqlite3.Row) -> bool:
+    """Whether a goal row is watched and its watch has not run out."""
+    return bool(row["watch"]) and (row["expires"] is None or row["expires"] > now_s())
+
+
 def upsert(
     con: sqlite3.Connection,
     type: str,
@@ -36,7 +41,9 @@ def upsert(
 ) -> dict[str, Any]:
     """Create the goal or update it. ``watch``, ``pinned`` and ``expires`` change only when given (``expires=False``
     means unchanged), and a goal watched for ever keeps no expiry when it is watched again for a while; a new
-    priority replaces the old one only when the goal is not watched or is more urgent."""
+    priority replaces the old one only when the goal is not watched or is more urgent. An upstream goal (``auto``)
+    that is watched already keeps the more urgent of the two priorities and the later of the two expiries: a watch on
+    something that needs it never makes the pane that watches it wait longer."""
     now = now_iso()
     old = get(con, type, scope, view)
     if old is None:
@@ -58,7 +65,8 @@ def upsert(
         )
     else:
         new_watch = old["watch"] if watch is None else int(bool(watch))
-        if watch:
+        kept = bool(auto and watch and is_live(old))
+        if watch and not kept:
             new_priority = int(priority)
         elif old["watch"]:
             new_priority = min(int(old["priority"]), int(priority))
@@ -69,6 +77,8 @@ def upsert(
         elif watch and old["watch"] and old["expires"] is None and not old["auto"]:
             # a goal watched for ever (the live hub's background goals) stays so when a pane watches it for a while
             new_expires = None
+        elif kept and expires is not None and old["expires"] is not None:
+            new_expires = max(float(old["expires"]), float(expires))
         else:
             new_expires = expires
         new_pinned = old["pinned"] if pinned is None else int(bool(pinned))
@@ -129,9 +139,69 @@ def pending(con: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+CHAIN = """
+WITH RECURSIVE up(type, scope, key) AS (
+  SELECT type, scope, COALESCE(latest_key, want_key) FROM goal WHERE type = :type AND scope = :scope AND view = :view
+  UNION
+  SELECT g.type, g.scope, COALESCE(g.want_key, g.latest_key)
+  FROM up JOIN result_dep d ON d.key = up.key AND d.ref >= 'job:' AND d.ref < 'job;'
+  JOIN goal g ON g.type = substr(d.ref, 5, instr(d.ref, '/') - 5)
+    AND g.scope = substr(d.ref, instr(d.ref, '/') + 1) AND g.view = :view
+)
+SELECT DISTINCT g.type, g.scope, g.state, g.error, g.want_key, g.watch, g.expires, g.priority
+FROM up JOIN goal g ON g.type = up.type AND g.scope = up.scope AND g.view = :view
+WHERE NOT (g.type = :type AND g.scope = :scope)
+"""
+
+
+def chain(con: Any, type: str, scope: str, view: str) -> list[dict[str, Any]]:
+    """The goals a goal's newest result stands on, and theirs in turn, in its view (the ``job:`` refs of their
+    results). A read: ``con`` is a connection or a ``Cache``."""
+    run = getattr(con, "query", None) or (lambda sql, args: con.execute(sql, args).fetchall())
+    return [dict(r) for r in run(CHAIN, {"type": type, "scope": scope, "view": view})]
+
+
+def let_go(con: sqlite3.Connection, view: str, own: set[tuple[str, str]], *, priority: int, expires: float) -> None:
+    """Nobody needs the goals ``own`` (``(type, scope)`` in ``view``) any more: they, and each upstream goal (``auto``)
+    that only they stand on, run out at ``expires`` and go behind everything until then, their queued jobs too. While
+    a goal of the view still waits to learn what it needs, the upstreams are left as they are; a goal watched for ever
+    always is."""
+    rows = con.execute(
+        "SELECT * FROM goal WHERE view = ? AND watch = 1 AND (expires IS NULL OR expires > ?)", (view, now_s())
+    ).fetchall()
+    live = {(r["type"], r["scope"]): dict(r) for r in rows}
+    out = {k for k in own if k in live}
+    if not any(g["state"] == "waiting" for k, g in live.items() if k not in own):
+        needed: set[tuple[str, str]] = set()
+        for k, g in live.items():
+            if k not in own and not g["auto"]:
+                needed.update((u["type"], u["scope"]) for u in chain(con, *k, view))
+        for k in own:
+            for u in chain(con, *k, view):
+                up = (u["type"], u["scope"])
+                if up in live and live[up]["auto"] and up not in needed:
+                    out.add(up)
+    now = now_iso()
+    for t, s in out:
+        g = live[(t, s)]
+        if g["expires"] is None:
+            continue
+        con.execute(
+            "UPDATE goal SET priority = ?, expires = ?, updated = ? WHERE type = ? AND scope = ? AND view = ?",
+            (max(priority, int(g["priority"])), min(expires, float(g["expires"])), now, t, s, view),
+        )
+        # a job another view still wants stays where it is
+        con.execute(
+            "UPDATE job SET priority = MAX(priority, ?) WHERE state = 'queued' AND type = ? AND scope = ? AND view = ? "
+            "AND NOT EXISTS (SELECT 1 FROM goal o WHERE o.type = job.type AND o.want_key = job.key AND o.watch = 1 "
+            "AND o.priority < ? AND (o.expires IS NULL OR o.expires > ?))",
+            (priority, t, s, view, priority, now_s()),
+        )
+
+
 def wanting(con: sqlite3.Connection, type: str, key: str) -> list[dict[str, Any]]:
     """Goals of ``type`` whose wanted key is ``key``."""
     return [dict(r) for r in con.execute("SELECT * FROM goal WHERE type = ? AND want_key = ?", (type, key))]
 
 
-__all__ = ["get", "pending", "set_state", "upsert", "wanting", "watched"]
+__all__ = ["chain", "get", "is_live", "let_go", "pending", "set_state", "upsert", "wanting", "watched"]

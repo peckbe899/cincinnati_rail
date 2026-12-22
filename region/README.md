@@ -325,6 +325,36 @@ each restriction only while it is open), the sources in plain words, and Export 
   `.venv\Scripts\python -m tests.railsim.reference`, which prints each line's change, and commit the new file. The older
   record (`tests/baseline/runtimes.json`) is never refreshed: Line 6 is held to 1 % of it on the design it was made on.
 
+### The options table: scenarios of a line side by side
+
+**Options** in the line sheet's bar (or "Options table" in Ctrl+K) opens a table under the sheet: one Metro line, a
+row for each scenario, a column for each figure (run time and average speed each way, steepest grade, tightest curve,
+station depths, length by structure type, open issues). The first row is the **base**, main unless you pick another in
+"Compare with". Each other cell shows its value as the line sheet writes it, and under it the difference from the
+base.
+
+- **Colour:** green is better, red is worse, from a set difference on: 5 s on a trip, 0.2 km/h, 0.5 per mille of
+  grade, 5 m of curve radius, any error or warning. Below that the difference is plain. The header says which way is
+  better; point at it for what the figure is. Depths and structure lengths are never coloured. There is no total score.
+- **Click a row** to open that scenario on the sheet; click a place ("at 6+930") to go there too. Back goes back on
+  the sheet and leaves the table's rows as they are.
+- **Add a scenario** adds one, or makes a new one from the base. The cross takes a row out of the table; the scenario
+  itself stays. A table holds 12 rows.
+- **By station** shows the depth of every station, a column for each scenario. "Only what differs" leaves out the
+  stations that are the same everywhere.
+- **Columns** hides and orders the figures. **Copy** and **Export CSV** give the table to a spreadsheet. **Maximise**
+  fills the window.
+- **It keeps itself up to date.** Save a change to main or to a scenario and every row it may touch says "updating" at
+  once, with its last known value, until the hub has the new one. No difference is shown while either side of it is
+  being worked out. Only what the change touches is worked out again. An unsaved edit is not counted: its row says so.
+- When the hub does not answer, a line under the table says that these are the last values; it asks again by itself.
+- With the table open, or in a low window, the sheet has less height, so it folds its own tables away (the **Tables**
+  button brings them back). On a very low sheet the speed band is left out too; its times stay in the panel beside the plot.
+- The errors in the sheet's top bar are those of the stations alone. The line summary and the options table count all
+  of the line's, with structures and crossings, so their number is higher.
+- On a line whose sheet draws a design other than the saved one (Lines 2b and 10, for example) the station figures read
+  "not known" and a line under the table says why.
+
 ## Commands
 
 | Command | What it does |

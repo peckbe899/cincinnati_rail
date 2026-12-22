@@ -205,11 +205,290 @@ table.grid input {
   padding: 0 4px;
 }
 
+/* The options table (plugins/options): the bar, the table with its header, base row and name column in place while
+   the rest scrolls, and a line of notes under it. */
+.opt {
+  --opt-name: 19em;
+  container-type: inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.opt [hidden] {
+  display: none;
+}
+/* One line, always: in a short pane a second one costs a scenario. What gives way is the text, then the lists. */
+.opt-bar {
+  flex: none;
+  display: flex;
+  gap: 4px 8px;
+  align-items: center;
+  padding: 3px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.opt-bar label {
+  color: var(--muted);
+}
+.opt-bar > * {
+  flex: 0 0 auto;
+}
+/* the line, the base, and the list of scenarios to add, whose words come last to give way */
+.opt-bar > label {
+  flex-shrink: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.opt-bar select {
+  color: var(--text);
+  flex: 0 1 auto;
+  min-width: 6em;
+  max-width: 14em;
+}
+.opt-bar > select {
+  min-width: 10em;
+}
+.opt-bar > label:has(.opt-word) {
+  min-width: 5.5em;
+}
+.opt-bar > label:has([data-testid="options-base"]) {
+  min-width: 13em;
+}
+.opt-bar > label:has(input) {
+  flex-shrink: 0;
+}
+@container (max-width: 900px) {
+  .opt-bar {
+    gap: 4px 5px;
+  }
+  .opt-word,
+  .opt:has([data-by="station"][aria-pressed="true"]) .opt-with {
+    display: none;
+  }
+  .opt:has([data-by="station"][aria-pressed="true"]) .opt-bar > label:has([data-testid="options-base"]) {
+    min-width: 6em;
+  }
+}
+.opt-bar > .muted {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.opt-bar > .opt-context {
+  flex-grow: 1;
+  text-align: right;
+}
+.opt-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  /* a new value here never lays out the rest of the page again */
+  contain: layout paint style;
+}
+/* Borders of their own: a shared border would scroll away from the parts that stay. */
+table.opt-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+table.opt-table th,
+table.opt-table td {
+  border-width: 0 1px 1px 0;
+  padding: 2px 8px;
+  vertical-align: top;
+  white-space: nowrap;
+  background: var(--bg);
+}
+table.opt-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+table.opt-table .opt-head th {
+  background: var(--panel);
+  vertical-align: bottom;
+  line-height: 1.25;
+}
+.opt-sub {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+table.opt-table .opt-label {
+  color: var(--text);
+}
+table.opt-table th.name {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: var(--opt-name);
+  min-width: var(--opt-name);
+  max-width: var(--opt-name);
+  white-space: normal;
+}
+/* By station: the base's column stays beside the names. */
+table.opt-table .opt-pin {
+  position: sticky;
+  left: var(--opt-name);
+  z-index: 1;
+}
+table.opt-table .opt-base > * {
+  background: var(--panel);
+  border-bottom: 2px solid var(--muted);
+}
+table.opt-table .opt-current > th.name {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+table.opt-table .opt-opens {
+  cursor: pointer;
+}
+table.opt-table .opt-opens:hover > * {
+  background: #262a33;
+}
+.opt-name-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+}
+.opt button.opt-open,
+.opt button.opt-remove,
+.opt button.opt-place {
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: inherit;
+  cursor: pointer;
+}
+.opt button.opt-open {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.opt button.opt-remove {
+  color: var(--muted);
+  padding: 0 4px;
+}
+.opt button.opt-remove:hover {
+  color: var(--text);
+}
+.opt button.opt-place {
+  white-space: pre;
+}
+.opt button.opt-place:hover {
+  text-decoration: underline;
+}
+.opt-name {
+  color: var(--text);
+}
+/* One line and always there, so a row keeps its height when its scenario goes on the sheet. */
+.opt-notes {
+  min-height: 1.3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.opt-trouble {
+  color: var(--warn);
+}
+.opt .opt-scroll :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.opt-v {
+  color: var(--text);
+}
+.opt-d {
+  color: var(--muted);
+  font-size: 12px;
+}
+.opt-d.better {
+  color: var(--ok);
+}
+.opt-d.worse {
+  color: var(--error);
+}
+.opt td.waiting .opt-v,
+.opt td.nothing .opt-v,
+.opt td.old .opt-v,
+.opt td.old .opt-d {
+  color: var(--muted);
+  font-style: italic;
+}
+.opt td.old-base .opt-d {
+  opacity: 0.6;
+}
+table.opt-table td.failed {
+  text-align: left;
+}
+table.opt-table td.failed .opt-v {
+  color: var(--error);
+  white-space: normal;
+}
+.opt-empty {
+  padding: 8px;
+}
+.opt-empty p {
+  margin: 0 0 6px;
+}
+.opt-foot {
+  flex: none;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.opt-foot span:not(:empty) + span:not(:empty)::before {
+  content: " ";
+}
+.opt-tip {
+  position: absolute;
+  z-index: 6;
+  width: 270px;
+  padding: 6px 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  pointer-events: none;
+}
+.opt-tip p {
+  margin: 3px 0 0;
+}
+.opt .opt-columns {
+  top: 34px;
+  max-height: calc(100% - 42px);
+}
+.opt-columns .opt-usual {
+  margin-left: 10px;
+}
+.opt-columns ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.opt-columns li {
+  display: flex;
+  gap: 4px;
+}
+.opt-columns .opt-col {
+  flex: 1;
+}
+.opt-columns .opt-move {
+  padding: 0 5px;
+}
+
 .sheet {
   display: grid;
   grid-template-rows: auto auto auto minmax(220px, 1fr) auto auto;
   height: 100%;
   position: relative;
+  /* cqh inside: a share of the sheet's own height, whatever stands above or below it in the dock */
+  container-type: size;
 }
 
 .sheet-bar {
@@ -237,7 +516,7 @@ table.grid input {
 }
 
 .sheet-table {
-  max-height: 40vh;
+  max-height: min(40vh, 45cqh);
   overflow: auto;
   display: flex;
   gap: 16px;
@@ -554,7 +833,7 @@ a {
   overflow: auto;
 }
 .sheet.with-panel .sheet-table {
-  max-height: 24vh;
+  max-height: min(24vh, 27cqh);
 }
 /* A wide sheet keeps the plot tall: the panel is a column on the right, as the old page's card was. */
 .sheet.wide.with-panel {
@@ -573,7 +852,7 @@ a {
 }
 .sheet.wide.with-panel > .sheet-table {
   grid-area: tables;
-  max-height: 36vh;
+  max-height: min(36vh, 40cqh);
 }
 .sp-head {
   display: flex;
@@ -747,9 +1026,6 @@ a {
 }
 .sheet-bar > button,
 .sheet-bar > strong {
-  flex-shrink: 0;
-}
-.sheet-bar > span[data-testid="station-summary"] {
   flex-shrink: 0;
 }
 
@@ -1132,6 +1408,9 @@ a {
   gap: 2px;
   z-index: 2;
 }
+.sheet-canvas .run-toggle[hidden] {
+  display: none;
+}
 .sheet-canvas .run-toggle button {
   font-size: 10.5px;
   padding: 0 6px;
@@ -1193,4 +1472,8 @@ a {
 .sheet .rt .rt-warnings {
   margin: 2px 0;
   padding-left: 18px;
+}
+.lp-kv dt .lp-sub {
+  display: block;
+  font-size: 11px;
 }

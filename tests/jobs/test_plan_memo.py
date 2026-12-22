@@ -10,6 +10,7 @@ were."""
 
 from __future__ import annotations
 
+import gc
 from pathlib import Path
 
 from region.core import fsio
@@ -113,3 +114,30 @@ def test_a_changed_file_plans_the_upstream_again(tmp_path):
     hashes["x"] = "2"
     pl.plan("t.over_file", "A", MAIN)
     assert jt.PLANS[("t.reads_file", "A")] == n + 1
+
+
+def test_a_kept_plan_is_a_copy_nobody_can_change():
+    """A run gets the kept plan's inputs, and the next run of the same job gets them as they were planned."""
+    store = FakeStore()
+    store.set("thing", "Q", {"v": 3})
+    pl = _planner(store, {})
+    first = pl.plan("t.sum", "Q", MAIN)
+    planned = dict(first.inputs)
+    first.inputs["changed"] = True
+    again = pl.plan("t.sum", "Q", MAIN, reuse=True)
+    assert jt.PLANS[("t.sum", "Q")] == 1
+    assert again.inputs == planned
+    again.inputs["changed"] = True
+    assert pl.plan("t.sum", "Q", MAIN, reuse=True).inputs == planned
+
+
+def test_kept_plans_are_nothing_for_the_garbage_collector_to_walk():
+    """The hub keeps up to MEMO plans. As lists they were a million references that each full collection walked, and
+    the whole hub stood still for up to a quarter of a second (I2.1b)."""
+    store = FakeStore()
+    store.set("thing", "R", {"v": 3})
+    pl = _planner(store, {})
+    pl.plan("t.sum", "R", MAIN)
+    kept = pl.plan("t.sum", "R", MAIN, reuse=True)
+    gc.collect()
+    assert not any(gc.is_tracked(d) for d in kept.deps)

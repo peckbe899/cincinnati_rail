@@ -136,6 +136,17 @@ import {
 export const SOLVE_JOB = "profiles.solve_section";
 /** The section's ground from the ground model (I2.1): the sheet reads its input again when it lands. */
 export const GROUND_JOB = "ground.profile";
+/** The hub's own whole solve of the section: when it lands, the crossing lines' rails it needed are worked out. */
+export const STRUCTURE_JOB = "profiles.solve_structure";
+/** One line's rail as the lines crossing it see it (scope: that line's section): a crossing with it is set by it. */
+export const RAIL_JOB = "profiles.neighbour";
+/** Rails that land one after the other are read together, this long after the first. */
+const RAIL_WAIT_MS = 100;
+/** A docked sheet lower than this folds its tables away: the plot needs the room. */
+const SHORT_PX = 640;
+/** On a canvas lower than this the run band is left out, or it would leave the plot a strip: the run's panel beside
+ * the plot has its times. */
+const RUN_ROOM_PX = 380;
 /** The sheet asks its run once its first solves have landed, and at the latest this long after it opens the section
  * (a whole solve that never lands, from a read or a worker that hangs, must not leave the sheet without its run). */
 export const RUN_ASK = { latestMs: 10_000 };
@@ -265,6 +276,14 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     title: "Show or fold away the stations and PVI tables under the plot",
   });
   tablesBtn.dataset.testid = "sheet-tables";
+  // The options table (plugins/options): this line in several scenarios, a row each.
+  const optionsBtn = Object.assign(document.createElement("button"), {
+    type: "button",
+    textContent: "Options",
+    disabled: true,
+  });
+  optionsBtn.dataset.testid = "sheet-options";
+  optionsBtn.onclick = () => void host.runCommand("options.open", target?.sectionId);
   // Show: Rail, Rail + box or Box, as on the old page (S.show): the structure outlines over the rail, or the rail alone.
   const showGroup = document.createElement("span");
   showGroup.className = "sheet-show";
@@ -315,6 +334,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     discard,
     fit,
     showGroup,
+    optionsBtn,
     tablesBtn,
     maxBtn,
   );
@@ -484,14 +504,16 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
   el.append(root);
 
   let maximised = el.dataset.maximised === "1";
-  /** Whether the tables show, kept for the session apart for the maximised sheet and the docked one. */
-  const tablesKey = () => `cr.sheet.tables.${maximised ? "max" : "docked"}`;
+  /** A docked sheet with little height: the options table is open under it, or the window is low. */
+  let short = false;
+  /** Whether the tables show, kept for the session apart for the maximised sheet, the docked one and a short one. */
+  const tablesKey = () => `cr.sheet.tables.${maximised ? "max" : short ? "short" : "docked"}`;
   const tablesShown = (): boolean => {
     try {
       const v = sessionStorage.getItem(tablesKey());
-      return v === null ? !maximised : v === "1";
+      return v === null ? !maximised && !short : v === "1";
     } catch {
-      return !maximised;
+      return !maximised && !short;
     }
   };
   const showMode = () => {
@@ -646,8 +668,9 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     onChange: () => {
       draw();
       renderRunsSoon();
+      if (curveShown() !== lineCurve) renderLineSoon();
     },
-    dragging: () => !!drag && drag.kind !== "pan" && drag.kind !== "overview",
+    dragging: () => draftDrag(),
   });
   /** The draft of the profile differs from its record (a draft equal to it is never run). */
   const profileDirty = () => {
@@ -675,8 +698,20 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
           lit: runLit,
         }
       : null);
-  /** A strip band's height now (the run band folds away on a line with no run). */
-  const stripH = (b: BandDef) => (b.heightFor ? b.heightFor({ run: runBand() }) : b.height);
+  const runWaits = (): boolean =>
+    !runs.shown() && (runsHeld === generation || runsDue === generation || runs.status().updating);
+  /** What the line summary says of the run (its tightest curve), so a run that changes only times leaves it alone. */
+  const curveShown = (): string => {
+    const r = runs.shown();
+    return r ? r.meta.curves.map((c) => c.radius_m).join() : runWaits() ? "waits" : "none";
+  };
+  let lineCurve = "none";
+  /** The canvas's height at the last paint. */
+  let canvasH = Number.POSITIVE_INFINITY;
+  /** The run the band draws: none on a low canvas, though the panel beside it still has it. */
+  const drawnRun = () => (canvasH < RUN_ROOM_PX ? null : runBand());
+  /** A strip band's height now (the run band folds away on a line with no run, and on a low canvas). */
+  const stripH = (b: BandDef) => (b.heightFor ? b.heightFor({ run: drawnRun() }) : b.height);
   /** Open the run of the line's route in this view (the section's route record names it). */
   const openRuns = async (gen: number) => {
     if (!target) return;
@@ -694,6 +729,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       if (runsHeld === gen) {
         runsHeld = -1;
         draw();
+        renderLineSoon();
       }
     }
   };
@@ -1080,13 +1116,14 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
    * only once a burst of edits has paused for 150 ms. The bands draw the last one that landed, with the live rail.
    */
   let fullTimer: ReturnType<typeof setTimeout> | null = null;
+  const draftDrag = () => !!drag && drag.kind !== "pan" && drag.kind !== "overview";
   const FULL_PAUSE_MS = 150;
   const fullSoon = () => {
     if (!ssi) return;
     if (fullTimer) clearTimeout(fullTimer);
     fullTimer = setTimeout(() => {
       fullTimer = null;
-      if (solving || solveDue || factsBusy || (drag && drag.kind !== "pan" && drag.kind !== "overview")) fullSoon();
+      if (solving || solveDue || factsBusy || draftDrag()) fullSoon();
       else void solveFull();
     }, FULL_PAUSE_MS);
   };
@@ -1147,6 +1184,11 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       if (gen !== generation) return;
       await afterRail(() => {
         if (gen !== generation) return;
+        if (draftDrag()) {
+          // it was under way when the drag began: the picture holds still, and the solve runs again after the drag
+          fullAgain = true;
+          return;
+        }
         solved = out.result as SolvedSection;
         takeDesign(solved.design);
         // the whole solve of the current edit: the draft's run times may go (runs.ts waits out the pause and drags)
@@ -1181,7 +1223,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     }
   };
 
-  /** The line's station summary in the bar, and the Save button's count of unsaved station edits. */
+  /** The line's station summary in the bar (its errors are the stations' own; the line summary counts all), and the Save button's count of unsaved station edits. */
   const showSummary = () => {
     const fs = facts ?? [];
     const liveN = fs.filter((f) => !f.deleted).length;
@@ -1189,7 +1231,10 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     const errors = fs.reduce((n, f) => n + f.flags.filter((x) => x.sev === "error").length, 0);
     const warns = fs.reduce((n, f) => n + f.flags.filter((x) => x.sev === "warn").length, 0);
     summary.textContent = fs.length
-      ? `${liveN} stations${removed ? `, ${removed} removed` : ""}${errors ? `, ${errors} error${errors > 1 ? "s" : ""}` : ""}${warns ? `, ${warns} warning${warns > 1 ? "s" : ""}` : ""}`
+      ? `${liveN} stations${removed ? `, ${removed} removed` : ""}${errors ? `, ${errors} station error${errors > 1 ? "s" : ""}` : ""}${warns ? `, ${warns} station warning${warns > 1 ? "s" : ""}` : ""}`
+      : "";
+    summary.title = summary.textContent
+      ? `${summary.textContent}. The errors and warnings here are of the stations alone; the line summary and the options table count the whole line's, crossings and structures too`
       : "";
     const n = changedStations().size;
     const dirty = !!draftKey() && host.drafts.dirty(draftKey() as string);
@@ -1333,6 +1378,56 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     return `${sectionName} is not open at ${when} (it has no dates there, and undated records count only at the present), so the map leaves it out; the sheet shows its design as it stands.`;
   };
 
+  /** The options table compares Metro lines with a route: on another line its button says why it is off. */
+  const showOptions = async (gen: number, sectionId: string) => {
+    let on = false;
+    try {
+      const d = (await host.records.get("section", sectionId, view)).data as { system?: unknown; route?: unknown };
+      on = d.system === "metro" && typeof d.route === "string";
+    } catch {
+      /* the button stays off */
+    }
+    if (gen !== generation) return;
+    optionsBtn.disabled = !on;
+    optionsBtn.title = on
+      ? "Compare this line's scenarios side by side: run times, depths, grades, issues"
+      : "The options table compares Metro lines";
+  };
+
+  /** The lines this one crosses whose rail the whole solve's input lacks: it was not worked out yet in this view when
+   * the input was read, so the crossing is not among the issues. */
+  const missingRails = (): Set<string> =>
+    new Set(
+      (ssi?.crossings ?? []).flatMap((x) =>
+        x.other && x.other !== target?.sectionId && !ssi?.neighbours[x.wid] ? [x.other] : [],
+      ),
+    );
+  /** How many times a rail, or the hub's own solve with all of them, has landed in this view. */
+  let railsHeard = 0;
+  let solveReads = 0;
+  let solveRead = 0;
+  let railTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Read the whole solve's input, and solve on it. A rail that landed while it was on its way may not be in it: it is
+   * read once more then. */
+  async function readSolve(sectionId: string): Promise<void> {
+    const gen = generation;
+    const heard = railsHeard;
+    const n = ++solveReads;
+    const x = await host.api.solveInput(sectionId, view);
+    // the line or the view changed, or a later read has landed before this one
+    if (gen !== generation || n < solveRead) return;
+    solveRead = n;
+    ssi = x;
+    if (ssi) fullSoon();
+    if (heard !== railsHeard && missingRails().size) readSolveSoon();
+  }
+  function readSolveSoon(): void {
+    railTimer ??= setTimeout(() => {
+      railTimer = null;
+      if (target && missingRails().size) void readSolve(target.sectionId).catch(() => undefined);
+    }, RAIL_WAIT_MS);
+  }
+
   /** Read the input and the frame again (a new revision of a record they are built from), keeping the view. */
   const refreshInput = async () => {
     if (!target) return;
@@ -1355,14 +1450,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       refreshTable();
       void solve();
       // the whole solve's input last: the heaviest read never holds up the rail's
-      void host.api
-        .solveInput(sectionId, view)
-        .then((x) => {
-          if (gen !== generation) return;
-          ssi = x;
-          fullSoon();
-        })
-        .catch(() => undefined);
+      void readSolve(sectionId).catch(() => undefined);
     } catch {
       /* the input stays as it was; the next revision tries again */
     }
@@ -1372,6 +1460,8 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     refreshTimer = setTimeout(() => void refreshInput(), 250);
   };
 
+  /** The cursor moved while the line was being read. */
+  let revealDue = false;
   const load = async () => {
     generation++;
     const gen = generation;
@@ -1413,6 +1503,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       if (!target) {
         title.textContent = "Line sheet";
         delete title.dataset.section;
+        optionsBtn.disabled = true;
         solveInfo.textContent = "Select a line, a profile or a station.";
         showProfile();
         showNotice();
@@ -1421,6 +1512,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       }
       const sectionId = target.sectionId;
       void fillPicker();
+      void showOptions(gen, sectionId);
       title.dataset.section = sectionId;
       title.title = `section ${sectionId}`;
       sectionName = host.names.text("section", sectionId, view);
@@ -1451,18 +1543,17 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       showProfile();
       showChainage();
       if (!range || shownSection !== sectionId) range = [0, input.length_m];
+      // a chainage picked with the line or the layer (a place in the options table): it could not be shown before
+      if (revealDue) reveal(cursor);
+      revealDue = false;
       // the whole solve's input is the heaviest read: it follows on its own, so the rail and facts never wait
       runsDue = gen;
       runsHeld = gen;
       lastReady = null;
       setTimeout(() => runsNow(gen), RUN_ASK.latestMs);
-      void host.api
-        .solveInput(sectionId, view)
-        .then((x) => {
-          if (gen !== generation) return;
-          ssi = x;
-          if (ssi) fullSoon();
-          else runsNow(gen);
+      void readSolve(sectionId)
+        .then(() => {
+          if (gen === generation && !ssi) runsNow(gen);
         })
         // no whole solve on this line: the run is asked now
         .catch(() => runsNow(gen));
@@ -2185,6 +2276,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     const fs = facts ?? [];
     const live = fs.length ? fs.filter((f) => !f.deleted).length : localInput(input, d, frame).stations.length;
     const scroll = side.scrollTop;
+    lineCurve = curveShown();
     const panel = buildLinePanel({
       units: host.units,
       line: sectionName,
@@ -2194,6 +2286,8 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       solved,
       ssi,
       facts,
+      run: runs.shown()?.meta ?? null,
+      runWaits: runWaits(),
       name: platformName,
       ready: !!(d as { ready?: unknown } | null)?.ready,
       canEdit: canEdit(),
@@ -2990,6 +3084,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     const w = canvasWrap.clientWidth;
     const h = canvasWrap.clientHeight;
     if (!w || !h) return;
+    canvasH = h;
     const dpr = globalThis.devicePixelRatio ?? 1;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr);
@@ -3186,7 +3281,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     const marks: SheetMark[] = [];
     const li = input ? localInput(input, data(), frame) : null;
     const bd: BandData = {
-      run: runBand(),
+      run: drawnRun(),
       sectionId: target?.sectionId ?? "",
       input: li,
       // no rail on a line with no design yet (hasDesign): the stations stand at ground - the default depth instead
@@ -3750,12 +3845,17 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     if (k) host.drafts.drop(k);
   };
 
-  const resize = ctx.onResize(draw);
   // A sheet over 760 px wide puts the station panel in a column on the right, so the plot keeps its height.
   const layout = () => {
     root.classList.toggle("wide", root.clientWidth >= 760);
+    const low = root.clientHeight > 0 && root.clientHeight < SHORT_PX;
+    if (low !== short) {
+      short = low;
+      showMode();
+    }
     draw();
   };
+  const resize = ctx.onResize(layout);
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(layout) : null;
   ro?.observe(canvasWrap);
   ro?.observe(root);
@@ -3776,7 +3876,8 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     else if (newSel) void load();
     if (s.c !== p.c) {
       cursor = s.c;
-      reveal(cursor);
+      if (input) reveal(cursor);
+      else revealDue = true;
       showChainage();
       if (addButton) addButton.disabled = !data() || cursor === null || !canEdit();
       draw();
@@ -3822,6 +3923,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     showChainage();
     table();
     compare();
+    renderRunsSoon();
     draw();
   });
   const unsubNames = host.names.onChange(() => {
@@ -3865,6 +3967,15 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     ) {
       // the ground model this line reads (ground.source region), or was waiting for, has landed: read it now
       void refreshInput();
+    } else if (
+      ev.type === "result" &&
+      target &&
+      ev.data.status === "ok" &&
+      ev.data.view === viewToken(view) &&
+      (ev.data.type === RAIL_JOB || (ev.data.type === STRUCTURE_JOB && ev.data.scope === target.sectionId))
+    ) {
+      railsHeard++;
+      if (ev.data.type === STRUCTURE_JOB ? missingRails().size : missingRails().has(ev.data.scope)) readSolveSoon();
     } else if (ev.type === "resync") {
       void load();
     } else if (target && ev.type === "source" && (ev.data.sections ?? []).includes(target.sectionId)) {
@@ -3911,6 +4022,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       el.removeEventListener(MAXIMISED_EVENT, onMaximised);
       document.removeEventListener("pointerdown", onDocDown);
       if (lineTimer) clearTimeout(lineTimer);
+      if (railTimer) clearTimeout(railTimer);
       if (resetArmed) clearTimeout(resetArmed);
       if (factsTimer) clearTimeout(factsTimer);
       factsEngine?.dispose();

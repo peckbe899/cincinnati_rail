@@ -13,6 +13,7 @@ from __future__ import annotations
 from region.core.view import View
 from tests.jobs import jobtypes as jt
 from tests.jobs.fakes import FakeStore
+from tests.jobs.test_scheduler import settle
 
 MAIN = View()
 
@@ -47,3 +48,28 @@ def test_a_write_plans_the_job_again(make_sched):
     b = sched.submit("t.sum", "C", MAIN, priority=2)
     assert jt.PLANS[("t.sum", "C")] == 2
     assert b["key"] != a["key"]
+
+
+def test_a_job_is_planned_once_from_the_ask_to_its_result(make_sched):
+    """Handing a job out and keeping its result each looked at the job's inputs again by planning it afresh. The kept
+    plan answers that while nothing it read has moved (I2.1b: a row of the options table planned the whole line's
+    solve six times)."""
+    store = FakeStore()
+    store.set("thing", "D", {"v": 1})
+    sched = make_sched(store)
+    out = sched.watch_goal("t.sum", "D", MAIN, priority=2, ttl_s=60)
+    settle(sched)
+    assert sched.peek("t.sum", "D", MAIN) == {"state": "ok", "key": out["key"], "error": None}
+    assert jt.PLANS[("t.sum", "D")] == 1
+
+
+def test_a_chain_is_planned_once_for_each_answer_it_waits_for(make_sched):
+    store = FakeStore()
+    store.set("thing", "E", {"v": 3})
+    store.set("note", "N", {"text": "a"})
+    sched = make_sched(store)
+    sched.watch_goal("t.down", "E:N", MAIN, priority=2, ttl_s=60)
+    settle(sched)
+    assert sched.peek("t.down", "E:N", MAIN)["state"] == "ok"
+    assert jt.PLANS[("t.up", "E:N")] == 1
+    assert jt.PLANS[("t.down", "E:N")] == 2  # once without its upstream's answer, once with it

@@ -5,6 +5,7 @@
 // warnings. With a draft the times are the draft's, with a Change column against the saved run. Built from the runs;
 // every action calls back into the sheet.
 
+import { figure, fromSheet, valueText } from "../../core/figures.ts";
 import type { Units } from "../../core/units.ts";
 import { formatChange, formatDuration, formatSpeed, speedLabel } from "../../core/units.ts";
 import { type Attribution, directionOf, type Run, type RunDirection, type RunDirs, type StationRow } from "./runs.ts";
@@ -147,11 +148,17 @@ function directionTable(c: RunTableCtx, run: Run, dir: 1 | -1): HTMLElement | nu
   const ch = (now: number | null, was: number | null | undefined) =>
     base && now !== null && was != null ? ` (${formatChange(now - was)})` : "";
   const kv = (k: string, v: string) => tot.append(el("li", { textContent: `${k} ${v}` }));
-  kv("Running", `${formatDuration(d.running_s)}${ch(d.running_s, base?.running_s)}`);
+  // these three are in the options table too: one text for both (core/figures.ts)
+  const facts = fromSheet({ solved: null, facts: null, run: m });
+  const said = (id: string) => {
+    const f = figure(`${id}_${dir === 1 ? "fwd" : "back"}`);
+    return (f && valueText(f, facts, u)?.text) ?? "–";
+  };
+  kv("Running", `${said("running")}${ch(d.running_s, base?.running_s)}`);
   kv("Dwell", `${formatDuration(d.dwell_s)}${ch(d.dwell_s, base?.dwell_s)}`);
-  kv("Trip", `${formatDuration(d.trip_s)}${ch(d.trip_s, base?.trip_s)}`);
+  kv("Trip", `${said("trip")}${ch(d.trip_s, base?.trip_s)}`);
   kv("Scheduled", `${formatDuration(d.scheduled_s)}${ch(d.scheduled_s, base?.scheduled_s)}`);
-  kv("Average", `${formatSpeed(d.average_kmh, u, 1)} ${speedLabel(u)}`);
+  kv("Average", said("speed"));
   kv("Top speed", `${formatSpeed(d.max_kmh, u, 1)} ${speedLabel(u)}`);
   kv("Traction", kwh(d.energy_traction_kwh));
   kv("Regenerated", kwh(d.energy_regen_kwh));

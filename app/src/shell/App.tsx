@@ -6,6 +6,7 @@ import { fieldLabel, valueText } from "../core/describe.ts";
 import type { AppHost } from "../core/host.ts";
 import type { StatusItem, Toast } from "../core/plugin.ts";
 import type { StaleOffer } from "../core/save.ts";
+import { newScenario, onLayers } from "../core/scenario.ts";
 import type { AppState } from "../core/store.ts";
 import { Dock } from "./Dock.tsx";
 
@@ -22,8 +23,6 @@ function useTick(subscribe: (fn: () => void) => () => void): number {
   return n;
 }
 
-const SLUG_RE = /^[a-z][a-z0-9_-]{0,63}$/;
-
 function TopBar({ host }: { host: AppHost }) {
   const layer = useAppState(host, (s) => s.layer);
   const year = useAppState(host, (s) => s.year);
@@ -39,25 +38,16 @@ function TopBar({ host }: { host: AppHost }) {
     host.api.layers().then(setLayers, () => setLayers([]));
   }, [host]);
   useEffect(loadLayers, [loadLayers]);
+  // a scenario made elsewhere (the options table) joins the list
+  useEffect(() => onLayers(loadLayers), [loadLayers]);
 
   const onLayer = async (v: string) => {
     if (v !== "+new") {
       host.store.getState().update({ layer: v });
       return;
     }
-    const slug = window.prompt("Name of the new scenario (lowercase letters, digits, - and _):", "try");
-    if (!slug) return;
-    if (!SLUG_RE.test(slug)) {
-      host.toast({ text: `${slug} is not a layer name.`, level: "warn" });
-      return;
-    }
-    try {
-      await host.api.createLayer(slug, "scenario", layer.includes(":") ? "main" : layer);
-      loadLayers();
-      host.store.getState().update({ layer: slug });
-    } catch (e) {
-      host.problem(e);
-    }
+    const slug = await newScenario(host, layer);
+    if (slug) host.store.getState().update({ layer: slug });
   };
 
   const writable = layers.filter((l) => l.tier === "main" || l.tier === "scenario" || l.tier === "proposal");

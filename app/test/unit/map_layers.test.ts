@@ -53,6 +53,16 @@ describe("jobs pane in Ben's terms", () => {
     expect(scopeKind("profiles.golden_diff")).toBeNull();
     expect(jobText("profiles.solve_section")).toBe("solve section (profiles)");
   });
+
+  it("asks for the record a job works on, whatever word its name holds", async () => {
+    const { scopeKind } = await import("../../src/plugins/jobs/index.ts");
+    // region/ext/*/jobs.py says the scope of each: station_facts and route.horizontal work on a whole section
+    for (const t of ["station_facts", "solve_structure", "neighbour"])
+      expect(scopeKind(`profiles.${t}`)).toBe("section");
+    for (const t of ["route.horizontal", "ground.profile"]) expect(scopeKind(t)).toBe("section");
+    for (const t of ["route.assemble", "railsim.run", "railsim.attribution", "options.times", "options.design"])
+      expect(scopeKind(t)).toBe("route");
+  });
 });
 
 describe("the map at a year, and chainage on the map", () => {

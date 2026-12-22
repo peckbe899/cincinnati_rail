@@ -70,3 +70,29 @@ def test_a_waiting_job_is_planned_again_when_its_last_upstream_lands(make_sched)
             jt.gate(k).set()
     assert replans.count("t.fan") == 1
     assert meta(sched, "t.fan", "A+B+C")["sum"] == 3
+
+
+def test_an_upstream_that_lands_while_the_job_is_planned_does_not_leave_it_waiting(make_sched):
+    """The plan of a job is made without the scheduler's lock. An upstream that landed after the plan had looked for it
+    and before the job was written down as waiting woke nobody, and the job waited for ever (I2.1b, seen on a live hub:
+    the design half of an options row stayed "updating" after a save)."""
+    store = FakeStore()
+    store.set("thing", "A", {"v": 1})
+    sched = make_sched(store, registry=Registry([*builtin_types(), *jt.JOB_TYPES, FAN]))
+    real = sched.planner.plan
+    late: list[str] = []
+
+    def plan(type_name, scope, view, stack=(), **kw):
+        out = real(type_name, scope, view, stack, **kw)
+        if type_name == "t.fan" and out.key is None and not late:
+            late.append(scope)
+            jt.gate("A").set()
+            sched.watch_goal("t.gated", "A", MAIN, priority=1)
+            settle(sched)
+        return out
+
+    sched.planner.plan = plan
+    sched.watch_goal("t.fan", "A", MAIN, priority=1)
+    assert late
+    settle(sched, 5)
+    assert meta(sched, "t.fan", "A")["sum"] == 1

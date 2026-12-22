@@ -21,11 +21,12 @@ write with ``JobWriteRefused``. ``PlanContext`` and ``hosts.RunContext`` have no
 from __future__ import annotations
 
 import copy
+import pickle
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +154,7 @@ class Plan:
     host: str
     priority: int
     inputs: Any
-    deps: list[list[Any]]
+    deps: Sequence[Sequence[Any]]
     kinds: dict[str, str]
     axes: dict[str, Any]
     needs: dict[str, tuple[str, str]]
@@ -167,6 +168,26 @@ class Plan:
     @property
     def complete(self) -> bool:
         return self.key is not None
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """A complete plan the planner keeps: the plan without its inputs, its inputs as bytes, and the store's state it
+    was made at. Bytes and pairs of strings are nothing for the garbage collector to walk (as lists, a few hundred
+    plans held the whole hub up for a fifth of a second at each full collection), and each job that takes the inputs
+    gets a copy of its own."""
+
+    plan: Plan
+    inputs: bytes
+    state: Any
+
+    @classmethod
+    def of(cls, plan: Plan, state: Any) -> _Kept:
+        bare = replace(plan, inputs=None, deps=tuple((ref, h) for ref, h in plan.deps))
+        return cls(bare, pickle.dumps(plan.inputs, pickle.HIGHEST_PROTOCOL), state)
+
+    def whole(self) -> Plan:
+        return replace(self.plan, inputs=pickle.loads(self.inputs))
 
 
 class PlanContext:
@@ -270,7 +291,7 @@ class Planner:
     ) -> None:
         self.store = ReadOnlyStore(store)
         self._state = _store_state(store)
-        self._memo: OrderedDict[tuple[str, str, str], tuple[Plan, Any]] = OrderedDict()
+        self._memo: OrderedDict[tuple[str, str, str], _Kept] = OrderedDict()
         self._memo_lock = threading.Lock()
         self._locks: dict[tuple[str, str, str], threading.Lock] = {}
         self.registry = registry
@@ -294,7 +315,7 @@ class Planner:
             if reuse:
                 kept = self._kept(type_name, scope, view, self._state() if self._state is not None else None)
                 if kept is not None:
-                    return kept
+                    return kept.whole()
             return self._plan_keep(type_name, scope, view, stack)
 
     def _step(self) -> None:
@@ -327,15 +348,16 @@ class Planner:
         state = self._state() if self._state is not None else None
         out = self._plan(type_name, scope, view, stack)
         if state is not None and out.key is not None:
+            kept = _Kept.of(out, state)
             with self._memo_lock:
                 k = (out.type, out.scope, view.token())
-                self._memo[k] = (out, state)
+                self._memo[k] = kept
                 self._memo.move_to_end(k)
                 while len(self._memo) > MEMO:
                     self._memo.popitem(last=False)
         return out
 
-    def _kept(self, type_name: str, scope: str, view: View, state: Any, depth: int = 0) -> Plan | None:
+    def _kept(self, type_name: str, scope: str, view: View, state: Any, depth: int = 0) -> _Kept | None:
         """The kept plan of ``(type, scope, view)`` while everything it read is as it was, else None: the store's
         seq and epoch, the hash of each file it read, the engine build (engine jobs), and for each upstream its kept
         plan (recursively) with the same key and the output hash this plan saw."""
@@ -345,9 +367,9 @@ class Planner:
             hit = self._memo.get((type_name, scope, view.token()))
         if hit is None:
             return None
-        plan, seen = hit
-        if seen != state:
+        if hit.state != state:
             return None
+        plan = hit.plan
         if plan.host == "engine":
             try:
                 if self.engine_info()[0] != plan.engine_build:
@@ -362,9 +384,11 @@ class Planner:
             elif kind == "job":
                 utype, uscope = plan.needs[ref]
                 up = self._kept(utype, uscope, view, state, depth + 1)
-                if up is None or up.key != plan.upstream_keys.get(ref) or self.upstream_output(up.key) != h:
+                if up is None or up.plan.key != plan.upstream_keys.get(ref):
                     return None
-        return plan
+                if self.upstream_output(up.plan.key or "") != h:
+                    return None
+        return hit
 
     def _plan(self, type_name: str, scope: str, view: View, stack: tuple = ()) -> Plan:
         jt = self.registry.get(type_name)
@@ -410,16 +434,15 @@ class Planner:
             raise Invalid(f"job dependency cycle: {chain}")
         self._step()
         with self._lock_of(type_name, scope, view), self._holding(type_name):
-            up = self._kept(type_name, scope, view, self._state() if self._state is not None else None)
-            if up is None:
-                up = self._plan_keep(type_name, scope, view, stack)
+            kept = self._kept(type_name, scope, view, self._state() if self._state is not None else None)
+            up = kept.plan if kept is not None else self._plan_keep(type_name, scope, view, stack)
         if up.key is None:
             return None, None
         return up.key, self.upstream_output(up.key)
 
 
 MEMO = 256
-"""How many complete plans the planner keeps for upstream reads (each holds its inputs)."""
+"""How many complete plans the planner keeps for upstream reads (each holds its inputs, packed)."""
 
 
 def _store_state(store: Any) -> Callable[[], Any] | None:

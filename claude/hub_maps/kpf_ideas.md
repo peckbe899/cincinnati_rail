@@ -1,6 +1,6 @@
 # Ideas from KPF Urban Interface for the hub
 
-Status: proposal for the plan, 22 December 2026. Nothing is built. Ruled so far: feature 1 (Metro only) moves up to follow I2.1, as checklist item I2.1b (Ben, 22 December). The rest is not ruled. Ben said to wait on the city, so this lists what to plan, not what to start. KPF Urban Interface (KPFui) is the research and computational design group of the architects Kohn Pedersen Fox.
+Status: proposal for the plan, 22 December 2026. Only feature 1 is built, for Metro. Ruled so far: feature 1 (Metro only) moves up to follow I2.1, as checklist item I2.1b (Ben, 22 December). The rest is not ruled. Ben said to wait on the city, so this lists what to plan, not what to start. KPF Urban Interface (KPFui) is the research and computational design group of the architects Kohn Pedersen Fox.
 
 How to read it:
 - **Saw** means read on a saved ui.kpf.com page or seen in a picture on it. **Inferred** means a conclusion from those. **Second-hand** means a search summary only.
@@ -35,6 +35,7 @@ How to read it:
 Sizes: **small** adds to a pane or record that exists or is planned; **medium** is a new pane or analysis job; **large** needs new data as well as new code. Sizes are estimates. Features 1 to 9 need no buildings, except the last stage of 4.
 
 ### 1. Options table with a pinned base (no buildings)
+- **Built for Metro** on 22 December 2026 as checklist item I2.1b: the Options button on the line sheet. How to use it is in `region/README.md`.
 - **Ben sees and does:** picks a base (main) and two or more scenarios. Each is a row: run time each way, average speed, steepest grade, tightest curve, station depths, length by structure type, open issues. Each cell shows the value and its difference from the base. A click opens that scenario on the line sheet.
 - **From:** the London table and One Vanderbilt's base case (saw).
 - **Change from KPF:** shade by difference from the base, not from the average. In the London table compactness is 50, 51 or 52 % on the rows checked, yet more than half those cells are shaded. Its key says "above average", but compactness and visibility shade the lower values. So ignore differences below a stated threshold, and say for each column which direction is better.
