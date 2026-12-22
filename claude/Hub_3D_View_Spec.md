@@ -741,6 +741,13 @@ that the hub should be going for". Noted for when the work in this section start
 
 **24 Nov 2026**, in Ben's words: "The buildings should be able to be modified (height, footprint, type (residential, commercial, industrial), architectural style (based on age, material, etc.), and other things)".
 
+**22 Dec 2026**
+- Ben: "the buildings are also important, because it doesn't need details to show the fabric of the city". So plain boxes (footprint, height, dates) come first; roofs, styles and facades follow.
+- Ben: "the Sanborn maps (which we have not finished yet) show the building heights and sizes of the lots. that gives the exact 1904 and 1922 buildings (which are a baseline only, not canon)".
+  - The 1904 and 1922 buildings are read from the finished maps. City building work waits for them.
+  - **Baseline, not canon.** A Sanborn building is what stood in that year. It does not enter canon by being imported. Where this section gives Sanborn buildings a null (both) timeline by default, or says canon shows the West End standing (7.4, 7.8, 7.12 question 2), this ruling wins. *How a baseline building enters canon (one by one, by area, or by default until changed) is still for Ben.*
+  - *Reading, to confirm:* with real buildings coming from the maps, Fill frontage placeholders (7.12 question 6) are not needed for blocks the maps cover.
+
 What this means here:
 - **Every building is editable**, real ones included.
 - **A measured building keeps its lidar solid** until Ben changes something the measured solid cannot show (7.6, step 2). It is then drawn by the generator from its parameters. The measured original stays underneath, in the import layer, and one action brings it back.
