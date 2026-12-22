@@ -1,0 +1,301 @@
+{
+  "summary": "Review the line editor remote-access change for security and data-loss bugs, then verify each finding",
+  "agentCount": 4,
+  "logs": [],
+  "result": [
+    {
+      "lens": "security",
+      "findings": [
+        {
+          "title": "Negative Content-Length skips the 4 KB cap on the unauthenticated POST /login: the server reads the body to EOF, so memory use has no limit",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 267,
+          "severity": "medium",
+          "scenario": "Any client on the network sends a request to a --remote server with no cookie: `POST /login HTTP/1.1` with `Content-Length: -1`. Line 264 gives size = int('-1') = -1. Line 267 only checks `size > 4096`, so the request gets through, and line 268 runs self.rfile.read(-1), which reads until the client closes. Proven in C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/sec/test_sec.py [1a/1b]: a 1 MB body with an honest length gets 413, but the same body with CL -1 is read and parsed (303 plus cookie). In test_sec2.py [1c], 400 MB streamed by one unauthenticated client raised the server's peak commit from 509 MB to 1714 MB (read, then decode, then parse_qs: about 3x). Several such clients can exhaust the PC's memory. The same bypass applies to the 64 MB cap for logged-in POSTs (line 277). A browser cannot send a negative Content-Length, so this needs a direct client on the network, not a web page.",
+          "fix": "Parse the length strictly and reject it when out of range, before reading. For example: `try: size = int(cl) except ValueError: 400`, then `if not 0 <= size <= 4096: 413` for /login, and `if not 0 <= size <= 64 << 20: 413` for the other POSTs. Do the length checks after host_ok."
+        },
+        {
+          "title": "The one-second wrong-key pause throttles nothing: guesses can run in parallel, or hang up early, and there is no global limit, lockout or log",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 273,
+          "severity": "medium",
+          "scenario": "time.sleep(1.0) runs in each request's own thread after the compare. A wrong key is known by silence and the right key by an instant 303, so an attacker can (a) run guesses in parallel: test_sec2.py [3] got 400 parallel wrong guesses answered in 2.1 s (190/s from one client), and it scales with connections; or (b) go one connection at a time and hang up after 30 ms: test_sec3.py [3b] tried 251 keys in 7.9 s (about 32/s) and found the planted key. log_message is a no-op, so the attempts leave no trace. The default 14-character random key (about 69 bits) still cannot be guessed, but the docstring tells Ben to 'write your own words into the file' and accepts anything of 8 characters or more. A dictionary or short own-words key then falls in minutes to hours, giving full access (plates, saves, /runbins).",
+          "fix": "Make the throttle global: keep the compare and the sleep under one lock (or a shared failure counter with growing delay or lockout), so guesses queue across all connections and hanging up early gains nothing. Print each failed try with the client address. Require a longer key (for example 14 or more characters) or refuse short own-words keys."
+        },
+        {
+          "title": "--remote drops the Host allow-list entirely, so DNS rebinding turns any web page opened on the LAN into an unauthenticated network client, with full access once it guesses the key",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 201,
+          "severity": "medium",
+          "scenario": "In remote mode host_ok() returns True for any Host. A page on evil.example that Ben, or anyone on the LAN, opens can rebind its own name to the editor PC's LAN IP. With 0.0.0.0 that includes 127.0.0.1 when the browser runs on the server PC itself. Its JS is then same-origin with http://evil.example:8770 and can reach the editor from inside the network: guess keys (see the throttle finding) and tie up threads. Its Origin equals its Host, so same_site() passes. Proven in test_sec.py [4a-4d] with Host/Origin evil.example: the wrong key gets 401 (answered, not 403); the right key gets 303 plus a cookie for evil.example; with that cookie, GET /plates gives 200 and POST /save without X-Editor gives 200 and the file is written. The docstring says 'With --remote any name will do: the key guards it', so the key's strength is the only barrier against outside web sites. Chrome's Local Network Access prompt may slow this; Firefox has no such guard.",
+          "fix": "Keep an allow-list in remote mode too: localhost, 127.0.0.1 and [::1]; socket.gethostname() and getfqdn(); the addresses from addresses(); the --bind address; and any names given with a new --host NAME option (for example the Tailscale MagicDNS name). Answer 403 to any other Host before the login page or POST /login."
+        },
+        {
+          "title": "No socket timeout and no connection limit: unauthenticated slow or partial requests hold server threads indefinitely (slowloris)",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 192,
+          "severity": "low",
+          "scenario": "Hd inherits StreamRequestHandler.timeout = None, and ThreadingHTTPServer starts one thread per connection with no cap. In test_sec.py [2], 200 connections that each sent `POST /login ... Content-Length: 100` and only 4 bytes of body raised the server's threads from 2 to 202, and all 200 were still open after 5 s, blocked in rfile.read(100) forever. The same happens with a half-sent request line. With --remote on 0.0.0.0, any LAN client can open thousands of these until thread creation fails ('can't start new thread') and the editor stops answering Ben. The sleeping wrong-key threads add to it.",
+          "fix": "Set `timeout = 20` on Hd (StreamRequestHandler applies it to the socket, so stalled reads raise and the thread ends). Subclass ThreadingHTTPServer to cap concurrent handlers with a BoundedSemaphore in process_request (refuse or close beyond, for example, 64)."
+        },
+        {
+          "title": "No X-Frame-Options / frame-ancestors: in local mode any web site can frame the live editor and steer Ben's clicks into saves or /runbins",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 194,
+          "severity": "low",
+          "scenario": "send() never sets X-Frame-Options or Content-Security-Policy: frame-ancestors (test_sec.py [5]: GET / on a local server gives 200 with neither header). Without --remote no cookie is needed. A page on evil.example can embed an invisible <iframe src=\"http://localhost:8770/#44\">. The framed page is the editor's own origin, so its saves carry X-Editor and pass same_site() ([5]: such a save gives 200). By lining up decoy buttons under the frame, the attacker can get Ben to click a line and then 'Del Delete line', '4 Edge of the map', the 'my tracks are all the rail' box, or 'Sort the ink again' (/runbins). That contradicts the docstring's 'another web site open in the same browser cannot save into it'. This predates the change. In remote mode a cross-site frame gets no Lax cookie (so the frame shows only the login page), but a page on another port of the same host is same-site and does get the cookie.",
+          "fix": "Add `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` to every response in send()."
+        },
+        {
+          "title": "The session cookie is a fixed HMAC of the key: the same on every device and every login, never expires server-side, cannot be revoked per device, travels in clear, and is sent to every port on the host",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 272,
+          "severity": "low",
+          "scenario": "SESSION = HMAC(KEY, constant) (line 337). test_sec.py [6] shows two logins get the identical value, and authed() accepts it for as long as the key file is unchanged. Max-Age only tells the browser when to drop it, and there is no logout. Over plain HTTP, the key in POST /login and the cookie on every request can be read by anyone who can see the traffic (for example shared or guest Wi-Fi), and one captured request grants permanent access to read plates, save and run /runbins. Cookies are not scoped by port, so every other web server Ben runs under the same host name (localhost or the PC's IP: the hub, a dev server, the --dry-run copy) receives sanborn_editor on each request. Any of those that logs or echoes headers leaks it.",
+          "fix": "Issue a random per-login token (secrets.token_urlsafe) kept server-side with an expiry, and add a logout. Changing the key should clear all tokens. Put the port in the cookie name (for example sanborn_editor_8770). Recommend HTTPS (for example `tailscale serve` or a Tailscale cert) and set Secure when it is served that way."
+        }
+      ],
+      "verdicts": [
+        {
+          "title": "Negative Content-Length skips the 4 KB cap on the unauthenticated POST /login: the server reads the body to EOF, so memory use has no limit",
+          "real": true,
+          "severity": "medium",
+          "evidence": "Confirmed by reading the code and by my own probe (C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/verify_v3/probe.py, temp data folder, 127.0.0.1 ephemeral port). Line 264 runs int('-1'), giving -1. Line 267 checks only `size > 4096`, and line 268 runs rfile.read(-1), which on the buffered socket file reads until EOF. Python 3.12's http.server never checks Content-Length itself. Results: [control] honest CL 300000 gets 413. [1a] the same body with CL -1 gets 303 and the cookie. [1b] CL -1 with the socket left open gets no answer in 3 s, so the thread is stuck reading. [1c] 120 MB streamed in 1 MB chunks by a client with no cookie got 401 back, and the process's peak commit went from 511 MB to 873 MB (about 3x the body: bytes, then decoded str, then parse_qs). [1d] a logged-in POST /save with CL -1 gets 200, so the 64 MB cap at line 277 is bypassed the same way. Limits: browsers cannot send a negative CL, so this needs a raw client on the LAN or Tailscale. That client needs no key, and a few of them can push the PC into swap or out of memory."
+        },
+        {
+          "title": "The one-second wrong-key pause throttles nothing: guesses can run in parallel, or hang up early, and there is no global limit, lockout or log",
+          "real": true,
+          "severity": "medium",
+          "evidence": "Confirmed. time.sleep(1.0) at line 273 runs inside each connection's own ThreadingHTTPServer thread, after compare_digest. Nothing is shared across threads: no counter, no lock, no lockout. log_message (line 193) is `pass`, and a failed try prints nothing. Probe [2a]: 117 of 120 parallel wrong guesses were answered 401 in 2.04 s (about 57/s; the other 3 hit the listen backlog of 5). Probe [2b]: one connection at a time, hanging up after 30 ms (a wrong key is silent, the right key gets an instant 303), took 101 tries in 3.16 s and found the planted key. The two tricks combine, so the rate grows with connections. What limits the impact: the default key is 14 characters from a 31-letter alphabet (about 69 bits) and cannot be guessed this way. The risk is real only for the short own-words keys the docstring invites ('write your own words into the file'; 8 characters is the minimum). Those fall to a dictionary attack in minutes to hours. The code's stated protection ('one guess a second per try') does not hold."
+        },
+        {
+          "title": "--remote drops the Host allow-list entirely, so DNS rebinding turns any web page opened on the LAN into an unauthenticated network client, with full access once it guesses the key",
+          "real": true,
+          "severity": "low",
+          "evidence": "The mechanism is confirmed. host_ok() returns True straight away when REMOTE is set (line 201). Probes, sent with Host evil.example: [3a] GET /login gives 200. [3b] a wrong key gives 401 (served, not 403). [3c] the right key, with Origin evil.example, gives 303 and a cookie. [3d] GET /plates with that cookie gives 200. [3e] POST /save with Origin equal to Host (evil.example) and no X-Editor gives 200, because same_site() compares Origin to Host. I am lowering the severity: without the key, a rebinding page reaches only /login. Ben's cookie is scoped to the real host, so the page does not get it, and a browser cannot send the negative CL from finding 1. The real effect is that key guessing (finding 2) becomes possible from any web page, not only from LAN devices. That still needs a weak own-words key, a successful rebind to the right LAN IP and port, and a browser without Local Network Access prompts (Chrome and Edge ask the user; Firefox does not). The fix (an allow-list of this machine's names and addresses plus --host names) is sound defence in depth."
+        },
+        {
+          "title": "No socket timeout and no connection limit: unauthenticated slow or partial requests hold server threads indefinitely (slowloris)",
+          "real": true,
+          "severity": "low",
+          "evidence": "The core claim is confirmed. Hd.timeout is None (the StreamRequestHandler default; the probe printed Hd.timeout=None), and ThreadingHTTPServer starts one thread per connection with no cap. Probe [4a]: 60 connections stuck mid-body on POST /login (CL 100, 4 bytes sent) plus 20 with half a request line ('GET /log') took the threads from 2 to 82, and all 80 were still open after 8 s. Since nothing ever times out, they stay open for good. The 'editor stops answering Ben' part is not shown. Probe [4b] got a normal request answered 200 in 0.00 s while the 80 hung, and the earlier test held 200 threads. On 64-bit Windows, thread creation would likely fail only after many thousands of connections, which needs several source addresses. So this is a real leak that any LAN or Tailscale client can trigger without the key. As a denial of service it is weaker than finding 1. It existed in local mode too, but --remote exposes it to the network."
+        },
+        {
+          "title": "No X-Frame-Options / frame-ancestors: in local mode any web site can frame the live editor and steer Ben's clicks into saves or /runbins",
+          "real": true,
+          "severity": "low",
+          "evidence": "Confirmed that the headers are missing. send() (lines 194-197) sets only Content-Type, Content-Length and Cache-Control. Probe [5a]: local GET / gives 200 with no X-Frame-Options and no CSP. [5c]: the remote login page lacks them too. Without them, browsers allow framing by default. A framed local editor is same-origin with localhost, and its own api() adds X-Editor, so its saves pass host_ok and same_site ([5b]: a save with X-Editor gets 200). Fixed-position controls exist that change data with one click: the 'my tracks are all the rail on this plate' checkbox (sets complete in rail_ben.json) and 'Sort the ink again' (/runbins). Keyboard shortcuts reach a focused frame. Limits: this predates the change. The attacker frames blind and cannot see the canvas, so editing a particular line is hard. Chrome and Edge Local Network Access may prompt before a public site can load localhost; Firefox does not. In remote mode a cross-site frame gets no Lax cookie and sees only the login page. Real, low, pre-existing."
+        },
+        {
+          "title": "The session cookie is a fixed HMAC of the key: the same on every device and every login, never expires server-side, cannot be revoked per device, travels in clear, and is sent to every port on the host",
+          "real": true,
+          "severity": "low",
+          "evidence": "The facts are confirmed. Line 337 sets SESSION = HMAC(KEY, b'sanborn line editor session'). Probe [6]: two logins 1.1 s apart gave identical cookie values, equal to that HMAC. The attributes are Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000, with no Secure flag. authed() accepts the cookie for as long as the key file is unchanged, and there is no logout. The only way to revoke is to change the key, which logs out every device (the docstring says so). One captured request therefore gives lasting access, whereas a per-login token with an expiry would not. Limits: plain HTTP is a documented trade-off (home network or Tailscale; Tailscale's WireGuard encrypts the traffic), and anyone who sniffs the login also gets the key itself. Cookies are not scoped by port, so other localhost servers receive the cookie. The one I checked, hub/hub.py, does not log or echo the Cookie header, so that leak is not happening today. Real as a design weakness, low."
+        }
+      ]
+    },
+    {
+      "lens": "data-safety",
+      "findings": [
+        {
+          "title": "A save queued behind a slower save is built from whichever plate is open when it runs, so switching plates loses the last edit and writes the new plate's file (a Claude-check plate gets an edges_ben.json Ben never touched)",
+          "file": "tools/sanborn/unet/edit_page.html",
+          "line": 132,
+          "severity": "medium",
+          "scenario": "This is new with the queue. save() and saveRail() now call queue(async () => { const plate = P.plate, out = lines.filter(touched)...; base: P.ver }). The body is built only when the queued function runs, which is after the previous save has answered, not when the 500 ms timer fires. Reproduced with the page's own script run in Node against test copies of the server (127.0.0.1, throwaway folder, POST /save/5 slowed to 2 s like a slow link):\n(1) On plate 5, mark line A. Its save leaves at +0.5 s.\n(2) At +0.7 s, mark line B. Its timer fires at +1.2 s and waits in the queue.\n(3) At +1.5 s, pick plate 7, which has no edges_ben.json and opens from Claude's check.\n(4) When save A answers, the queued function runs with P = plate 7. It POSTs /save/7 with plate 7's lines and base 'none'. Result: plate 5's file has only line A, so edit B is lost. Plate 7 gets an edges_ben.json made entirely of Claude's lines ('claude': true) that Ben never touched. The page says 'saved: 3 lines marked' and dirty=false, so there is no warning on close.\nThe pre-change page with the same timing saved both edits to plate 5 and wrote nothing for plate 7.\nKnock-on effects: blocks_noguide.py, outlines.py and make_labels_v2.py map read 'edges_ben.json exists' as 'Ben has checked this plate'. complete_plates.py reports a declared plate as 'changed since declared' after such a rewrite. saveRail has the same flaw: it can write a plate's rules-only tracks into a new rail_ben.json.\nThe old 500 ms debounce window still exists. The queue adds the whole round trip of the save in front of it, and that round trip is exactly what grows when the editor is used from another computer.\nRepro: C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/review2/run_switch.sh switch",
+          "fix": "Build the request when the timer fires, not when the queued function runs. Keep the plate's own data object for later: saveT = setTimeout(() => { const p = P, body = {plate: p.plate, saved_at: ..., lines: out}; queue(async () => { body.base = p.ver; body.client = CID; ...; if (r.ver) p.ver = r.ver; }) }, 500). Do the same in saveRail with p.rver. In load(n), before fetching /data: clearTimeout(saveT) and clearTimeout(railT), queue any pending save right away for the old P, then await saveQ, and only then replace P and lines."
+        },
+        {
+          "title": "Pages opened before the change, once the server restarts with --remote: the 401 JSON body is read as success ('saved: undefined lines marked'), dirty is cleared, and the edits are lost on close",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 275,
+          "severity": "medium",
+          "scenario": "Ben has the editor open in a tab loaded before the change and restarts edit_server.py with --remote. That tab has no cookie. Its saves get 401 with the JSON body {\"error\": \"login\"}, and 403 {\"error\": ...} when same_site fails. The old page's code is `const r = await (await fetch('/save/'+P.plate, ...)).json(); $('saved').textContent = 'saved: ' + r.lines + ' lines marked'; dirty = false;`. It never checks the status, so it shows 'saved: undefined lines marked' and clears dirty. The old saveRail likewise shows 'saved: undefined rail tracks'. Nothing is written, and closing or reloading the tab gives no beforeunload warning.\nReproduced by running the pre-change page (rebuilt by reverse-applying the diff) against a --remote test copy: final state dirty=false, saved='saved: undefined lines marked', no edges_ben.json on disk.\nRepro: C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/review2/run_oldpage.sh (part 1)",
+          "fix": "Send the POST-only 401/403/413 answers with a body that is not JSON (text/plain, e.g. 'login needed'). The old page's .json() then throws and lands in its catch ('NOT SAVED: is the server running?'), and dirty stays true. In the new page, check !res.ok before calling res.json(), so it does not hit the same throw. Also say in the docstring/startup message that tabs open before a restart must be reloaded."
+        },
+        {
+          "title": "A --remote start on a port the live editor still holds does not fail: Windows SO_REUSEADDR lets both servers bind, so local tabs keep talking to the old, unguarded process",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 341,
+          "severity": "medium",
+          "scenario": "ThreadingHTTPServer has allow_reuse_address = 1. On Windows that sets SO_REUSEADDR, which lets a second socket bind a port another process already listens on. Measured here: a pre-change server and the new server both bound 127.0.0.1:18780 with no 'address in use'. All six requests went to the first (old) server. It wrote a stale save over edges_ben.json (200 each time, where the new server returns 409), and it also wrote the page's 'base' and 'client' keys into the file.\nIn real use: the live editor (an old process on 127.0.0.1:8770, possibly started in the background by an earlier session) is still running when Ben starts `edit_server.py --remote` on the default port 8770. The new process binds 0.0.0.0:8770, starts, and prints its addresses. Other computers reach the new, guarded process. Connections to localhost:8770 go to the more specific 127.0.0.1 binding, which is the old process. That process serves the new edit_page.html from disk, but with no versions (P.ver undefined, so no base is sent) and no key. Ben's local saves then silently overwrite saves made from the other computers. The old process also writes 'client' into edges_ben.json; that is harmless to the readers, which use only lines and saved_at.\nThe 0.0.0.0-versus-127.0.0.1 routing is inferred from Windows socket rules: by the review rules I could not bind 0.0.0.0. The same-address case is proven.\nRepro: python C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/review2/test_double_bind.py OLD NEW",
+          "fix": "Before creating either server, set ThreadingHTTPServer.allow_reuse_address = False (or set SO_EXCLUSIVEADDRUSE on Windows via a server_bind override), so a second start fails loudly with 'address already in use'. Optionally, at startup, try http://127.0.0.1:PORT/ and refuse to start if something already answers there."
+        },
+        {
+          "title": "Switching away from a plate and back while its save is in flight makes the page take the new version for lines loaded before that save; the next save then silently overwrites it",
+          "file": "tools/sanborn/unet/edit_page.html",
+          "line": 140,
+          "severity": "low",
+          "scenario": "`if (P.plate === plate && r.ver) P.ver = r.ver;` matches on the plate name, not on the P object the save was built from.\nReproduced with POST /save/5 slowed to 2 s:\n(1) Mark line A on plate 5. The save is in flight.\n(2) Pick plate 7, then plate 5 again. load('5') reads /data/5 before the slow save has written, so the page shows line A unmarked and P.ver is 'none'.\n(3) The slow save answers. Because P.plate is '5', P.ver is set to the new version, even though the lines on screen are from before that save.\n(4) Mark line C. The save goes out with base equal to the current version and is written (200). The file now holds only line C, so edit A is lost with no 409 and no conflict file.\nWithout step (3) the base would have been 'none' and the server would have kept the save apart (409). The guard is defeated by the page itself.\nRepro: C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/review2/run_switch.sh abA",
+          "fix": "Have load() await saveQ (after flushing pending timers) before it fetches /data. Then no save can be in flight while a plate is reopened. Also update the version only on the object the save was built from (capture const p = P; on success set p.ver = r.ver), never by comparing plate names."
+        },
+        {
+          "title": "If the rail write fails after rail_ben.json was moved to .before_, the file stays missing and every later save from the page answers 409, where the old code wrote it again",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 298,
+          "severity": "low",
+          "scenario": "A rail save that drops more than half of at least 4 tracks first does os.replace(f, rail_ben.before_*.json), then writes the .tmp file and replaces f with it. If that last step raises (simulated as PermissionError once; on Windows this can be another program holding the new file, or a full disk), the request dies with no answer and rail_ben.json no longer exists.\nThe page still holds the old rver. Its next save gets 409 (the file's version is now 'none') and goes to rail_ben.conflict_ID.json. The page then says the file 'was changed on another computer', which is false, and tells Ben to reload. After the reload /data has rail=None, so the page shows the rules' tracks instead of his own, /railstate shows the plate as not begun, and ink_bins.py stops using his tracks.\nThe pre-change server wrote rail_ben.json again on the next save.\nRepro: python C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/review2/test_rail_backup.py SERVER (new: 409 and rail_ben.json missing; old: 200 and the file restored).",
+          "fix": "Make the backup with shutil.copy2(f, before) instead of moving the file, so os.replace(tmp, f) replaces it atomically and f is never missing. Alternatively, wrap the write in try/except and move the backup back to f on any failure."
+        },
+        {
+          "title": "dirty is cleared by an older save's success while a newer edit is still unsent, so the page says 'saved' and the beforeunload warning is off; the new 401/403/error paths never set dirty back (this pre-dates the change but now matters more)",
+          "file": "tools/sanborn/unet/edit_page.html",
+          "line": 141,
+          "severity": "low",
+          "scenario": "Reproduced on both the new and the pre-change page:\n(1) Mark line A. Its save is in flight (2 s link).\n(2) Mark line B 0.2 s before save A answers.\n(3) Save A's success sets dirty=false and shows 'saved: 1 lines marked', even though edit B has not been sent yet and later stays in flight for about 2 s.\nClosing the tab in that window gives no warning and loses edit B. With the change, if B's save then gets 401 (LOGGED_OUT), 403 or another error, the code returns without setting dirty=true. The page stays unprotected even though its text says NOT SAVED.\nsaveRail never sets dirty at all, so rail edits that fail with the new 401/409 answers also close without a warning.\nOver a remote link the window is the full round trip of each save.\nRepro: C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/review2/run_switch.sh dirty",
+          "fix": "Count edits: save() and saveRail() do edits++ and set dirty = true. The queued function records const at = edits when it builds its body. On success it clears dirty only if edits === at, and on any failure (401, 403, !ok, catch) it sets dirty = true again."
+        },
+        {
+          "title": "Saves that name no version (pages opened before the change, or pages loaded from an old server process) still overwrite another computer's newer save, which breaks the docstring's 'Nothing is lost'",
+          "file": "tools/sanborn/unet/edit_server.py",
+          "line": 312,
+          "severity": "low",
+          "scenario": "Reproduced: a pre-change tab has plate 5 open. Ben logs in on a new tab of the same browser, which shares the cookie with the old tab. Another computer, with a fresh page, then saves plate 5 with a valid base (200). The old tab's next save carries no base and is written (200). The other computer's line (580, 'none') is gone, and no conflict file is made.\nThe same unguarded path is used by any new page whose /data came from an old server process, where P.ver is undefined and JSON.stringify drops base.\nRepro: C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/review2/run_oldpage.sh (part 2)",
+          "fix": "With --remote, every page served by this server sends a base, so a save without one comes only from a stale tab. In remote mode, treat a base-less save as a conflict: keep it apart and answer with a non-JSON 409 so old pages show NOT SAVED. Or at least state at startup that every open editor tab must be reloaded after the restart."
+        }
+      ],
+      "verdicts": [
+        {
+          "title": "A save queued behind a slower save is built from whichever plate is open when it runs, so switching plates loses the last edit and writes the new plate's file (a Claude-check plate gets an edges_ben.json Ben never touched)",
+          "real": true,
+          "severity": "medium",
+          "evidence": "Reproduced in my own copy (C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/adv3/run.sh switch; 127.0.0.1:18791/18792, throwaway folders, POST /save/5 slowed 2 s). New page and server: plate 5 file holds only line A (a0 y=100); edit B is lost. Plate 7 gets edges_ben.json with 3 lines, all claude:true. The page ends with 'saved: 3 lines marked', dirty=false. Log: POST /save/5 at 556 ms, GET /data/7 at 1558 ms, POST /save/7 at 2568 ms. Old page and server, same timing: plate 5 holds A and B, and plate 7 has no file. Cause: edit_page.html line 133 builds plate, lines and base inside the queued function, i.e. when the earlier save answers, not when the timer fires. saveRail (line 267) does the same with rails, railDone and P.rver. Caveat: the bug class predates the change. A 'fastswitch' run (plate switch 150 ms after an edit, no slow save) writes the same Claude-only plate 7 file on the old page too. The change widens that 500 ms window by the round trip of any save in flight. Downstream checks hold: blocks_noguide.py:86, outlines.py:170 and make_labels_v2.py:712 treat 'edges_ben.json exists' as 'Ben has checked this plate'."
+        },
+        {
+          "title": "Pages opened before the change, once the server restarts with --remote: the 401 JSON body is read as success ('saved: undefined lines marked'), dirty is cleared, and the edits are lost on close",
+          "real": true,
+          "severity": "medium",
+          "evidence": "Reproduced (adv3/run_oldpage.sh part 1, ports 18794/18795): the pre-change page, rebuilt by reverse-applying remote.diff (it matches review2/old apart from CRLF line endings), runs against a --remote test server with no cookie. End state: dirty=false, saved='saved: undefined lines marked', no edges_ben.json on disk. Cause: edit_server.py line 275 answers 401 with the JSON body {\"error\": \"login\"}. The old page calls .json() and never checks the status, so the call does not throw and its catch is never reached. Only tabs left open across the restart are affected. That is likely, because the live editor is running now."
+        },
+        {
+          "title": "A --remote start on a port the live editor still holds does not fail: Windows SO_REUSEADDR lets both servers bind, so local tabs keep talking to the old, unguarded process",
+          "real": true,
+          "severity": "medium",
+          "evidence": "Python 3.12.10 here: HTTPServer.allow_reuse_address = 1, and socketserver.TCPServer.server_bind sets SO_REUSEADDR whenever that is true, Windows included. adv3/test_double_bind.py (port 18796, pre-change server then new server): both bound 127.0.0.1:18796 with no 'address in use'. All six stale-base saves answered 200 from the old process. edges_ben.json ended as {'plate':'5','lines':[5],'base':'stale','client':'x'}; the new server would have answered 409. The old process reads edit_page.html from disk on each GET /, so it serves the new page. Its /data has no ver, so the page sends no base and the version guard is skipped. Not proven: the 0.0.0.0-versus-127.0.0.1 routing. The rules forbid binding 0.0.0.0, so it rests on Windows socket rules (SO_REUSEADDR on the second socket lets the bind succeed, and the more specific binding takes local connections). The silent double bind itself also existed before the change. --remote on the default port while the live 8770 editor still runs makes it likely to happen."
+        },
+        {
+          "title": "Switching away from a plate and back while its save is in flight makes the page take the new version for lines loaded before that save; the next save then silently overwrites it",
+          "real": true,
+          "severity": "low",
+          "evidence": "Reproduced (adv3/run.sh abA). After reopening plate 5, line A shows verdict null and ver 'none'. After the slow save answers, P.ver becomes '7a73ace0a6073442' (line 140 matches on the plate name). The next edit (line C) is written over A: the file holds only [(340,'ok')] and there is no conflict file. In a patched copy (adv3/fix4/edit_page.html) the page captures p0 = P and sets p0.ver only. Same run: the file keeps A and C goes to edges_ben.conflict_<id>.json. So the page itself defeats the guard. The old page loses A the same way, so this is a guard that fails rather than a new loss. It needs a slow save and a quick switch away and back."
+        },
+        {
+          "title": "If the rail write fails after rail_ben.json was moved to .before_, the file stays missing and every later save from the page answers 409, where the old code wrote it again",
+          "real": true,
+          "severity": "low",
+          "evidence": "Reproduced (adv3/test_rail_backup.py; port 0 on 127.0.0.1, temp folder). The write is made to fail once. New server: the next save with the same base answers 409 and goes to rail_ben.conflict_pg1.json. rail_ben.json does not exist; only the .before_ file and a leftover .tmp remain. Old server: the next save answers 200 and rail_ben.json is back. The move-then-write order (line 298) predates the change; the 409 that follows is new. The page's next 409 says the file 'was changed on another computer', which is false. It needs an I/O failure (antivirus holding the .tmp, or a full disk) on a save that drops more than half of at least 4 tracks, so it is rare."
+        },
+        {
+          "title": "dirty is cleared by an older save's success while a newer edit is still unsent, so the page says 'saved' and the beforeunload warning is off; the new 401/403/error paths never set dirty back (this pre-dates the change but now matters more)",
+          "real": true,
+          "severity": "low",
+          "evidence": "Reproduced (adv3/run.sh dirty) on both the new and the old page. While edit 2 is still unsent (its POST leaves at 2872 ms), state is dirty=false and 'saved: 1 lines marked'. By the code (lines 136 and 139), the 401 and !ok paths return without setting dirty = true, so a later failure leaves the tab unprotected. saveRail never sets dirty, in the old code or the new. The core bug predates the change; the change only adds more ways for a save to fail after dirty was cleared."
+        },
+        {
+          "title": "Saves that name no version (pages opened before the change, or pages loaded from an old server process) still overwrite another computer's newer save, which breaks the docstring's 'Nothing is lost'",
+          "real": false,
+          "severity": "low",
+          "evidence": "The overwrite does happen (adv3/run_oldpage.sh part 2). The other computer's save of line 580 answered 200. The old tab's base-less save then left the file as [(460,'ok')], with no conflict file. But this is the documented design, not a defect. The docstring (lines 61-62) says, right after 'Nothing is lost', that 'A save that names no version (a page from before this change) is written as before.' The 'Nothing is lost' claim covers only versioned saves. Every page served by the new server sends a base (P.ver and P.rver always come from /data), so a base-less save comes only from a tab left open across the restart. In --remote mode that tab also needs a cookie from logging in on another tab, plus a save to the same plate from another computer. The other route (a new page served by an old process) is finding 3, not this code."
+        }
+      ]
+    }
+  ],
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Verify"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "review:security",
+      "phaseIndex": 1,
+      "phaseTitle": "Review",
+      "agentId": "a5f3addea09ac079b",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797879050448,
+      "queuedAt": 1797879050275,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "Repo: C:/Users/peckb/Documents/_Personal/_Cincinnati Rail/3D\nChanged files: tools/sanborn/unet/edit_server.py (Python http.server) and tools/sanborn/unet/edit_page.html (the page's JS).\nThe full diff is at C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/remote.diff ; read the whole current files too.\nA passing test script (throwaway temp folder) is C:/Users/peckb/AppData/…",
+      "promptFramed": true,
+      "lastProgressAt": 1797879463645,
+      "tokens": 149107,
+      "toolCalls": 13,
+      "durationMs": 413195,
+      "resultPreview": "{\"findings\":[{\"title\":\"Negative Content-Length skips the 4 KB cap on the unauthenticated POST /login: the server reads the body to EOF, so memory use has no limit\",\"file\":\"tools/sanborn/unet/edit_server.py\",\"line\":267,\"severity\":\"medium\",\"scenario\":\"Any client on the network sends a request to a --remote server with no cookie: `POST /login HTTP/1.1` with `Content-Length: -1`. Line 264 gives size =…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "review:data-safety",
+      "phaseIndex": 1,
+      "phaseTitle": "Review",
+      "agentId": "ae9fff5e1bd9974da",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797879050448,
+      "queuedAt": 1797879050275,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "Repo: C:/Users/peckb/Documents/_Personal/_Cincinnati Rail/3D\nChanged files: tools/sanborn/unet/edit_server.py (Python http.server) and tools/sanborn/unet/edit_page.html (the page's JS).\nThe full diff is at C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/remote.diff ; read the whole current files too.\nA passing test script (throwaway temp folder) is C:/Users/peckb/AppData/…",
+      "promptFramed": true,
+      "lastProgressAt": 1797879820211,
+      "tokens": 204049,
+      "toolCalls": 36,
+      "durationMs": 768945,
+      "resultPreview": "{\"findings\":[{\"title\":\"A save queued behind a slower save is built from whichever plate is open when it runs, so switching plates loses the last edit and writes the new plate's file (a Claude-check plate gets an edges_ben.json Ben never touched)\",\"file\":\"tools/sanborn/unet/edit_page.html\",\"line\":132,\"severity\":\"medium\",\"scenario\":\"This is new with the queue. save() and saveRail() now call queue(as…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "verify:security",
+      "phaseIndex": 2,
+      "phaseTitle": "Verify",
+      "agentId": "a180d790f837160b9",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797879463652,
+      "queuedAt": 1797879463649,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "Repo: C:/Users/peckb/Documents/_Personal/_Cincinnati Rail/3D\nChanged files: tools/sanborn/unet/edit_server.py (Python http.server) and tools/sanborn/unet/edit_page.html (the page's JS).\nThe full diff is at C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/remote.diff ; read the whole current files too.\nA passing test script (throwaway temp folder) is C:/Users/peckb/AppData/…",
+      "promptFramed": true,
+      "lastProgressAt": 1797879706038,
+      "tokens": 104146,
+      "toolCalls": 11,
+      "durationMs": 242386,
+      "resultPreview": "{\"verdicts\":[{\"title\":\"Negative Content-Length skips the 4 KB cap on the unauthenticated POST /login: the server reads the body to EOF, so memory use has no limit\",\"real\":true,\"severity\":\"medium\",\"evidence\":\"Confirmed by reading the code and by my own probe (C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/verify_v3/probe.py, temp data folder, 127.0.0.1 ephemeral port). Li…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "verify:data-safety",
+      "phaseIndex": 2,
+      "phaseTitle": "Verify",
+      "agentId": "ade54d4ffb0ea894e",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1797879820215,
+      "queuedAt": 1797879820213,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "promptPreview": "Repo: C:/Users/peckb/Documents/_Personal/_Cincinnati Rail/3D\nChanged files: tools/sanborn/unet/edit_server.py (Python http.server) and tools/sanborn/unet/edit_page.html (the page's JS).\nThe full diff is at C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/remote.diff ; read the whole current files too.\nA passing test script (throwaway temp folder) is C:/Users/peckb/AppData/…",
+      "promptFramed": true,
+      "lastProgressAt": 1797880186886,
+      "tokens": 137574,
+      "toolCalls": 24,
+      "durationMs": 366671,
+      "resultPreview": "{\"verdicts\":[{\"title\":\"A save queued behind a slower save is built from whichever plate is open when it runs, so switching plates loses the last edit and writes the new plate's file (a Claude-check plate gets an edges_ben.json Ben never touched)\",\"real\":true,\"severity\":\"medium\",\"evidence\":\"Reproduced in my own copy (C:/Users/peckb/AppData/Local/Temp/claude/s/697623195722/scratchpad/remote/adv3/run…"
+    }
+  ],
+  "totalTokens": 594876,
+  "totalToolCalls": 84
+}

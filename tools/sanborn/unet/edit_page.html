@@ -83,7 +83,40 @@ label{cursor:pointer}
 </div>
 <script>
 const cv = document.getElementById('cv'), cx = cv.getContext('2d'), $ = id => document.getElementById(id);
-let P = null, lines = [], sel = new Set(), view = {x: 0, y: 0, k: 0.2}, tiles = new Map(), mode = 'select', draft = null, undo = [], dirty = false, saveT = null;
+let P = null, lines = [], sel = new Set(), view = {x: 0, y: 0, k: 0.2}, tiles = new Map(), mode = 'select', draft = null, undo = [], saveT = null;
+// From other computers (21 December 2026, edit_server.py --remote): every call goes through api(). A POST carries X-Editor
+// (the server takes saves only from this page); a 401 means this browser no longer has the key's cookie. Each save names the
+// version of the file it was made from (P.ver, P.rver) and this page's id (CID): a save made from an older file (another
+// computer saved since) is kept apart by the server, never written over the newer one. A save is built when its timer
+// fires, from the plate it was made on; saves are then sent one after another (saveQ), each naming the version the one
+// before it left. A plate is opened only after every save waiting has gone (load). pend: per file, the changes made and
+// whether one is not saved yet; it is cleared only by the answer to a save built after the last change.
+const CID = Math.random().toString(36).slice(2, 10);
+async function api(u, o) {
+  const post = !!(o && o.method === 'POST'), r = await fetch(u, post ? Object.assign({}, o, {headers: {'X-Editor': '1'}}) : o);
+  if (r.status === 401 && !post) { location.reload(); throw new Error('logged out'); }   // the page itself then asks for the key
+  return r;
+}
+let saveQ = Promise.resolve();
+const queue = fn => (saveQ = saveQ.then(fn, fn));
+const pend = {ver: {n: 0, dirty: false}, rver: {n: 0, dirty: false}}, unsaved = () => pend.ver.dirty || pend.rver.dirty;
+function changed(k) { pend[k].n++; pend[k].dirty = true; $('saved').textContent = 'saving…'; }
+function send(path, p, body, k, done) {   // body: built now; base: read when its turn comes; p: the plate's own data, whatever is open by then
+  const s = pend[k], at = s.n;
+  return queue(async () => {
+    body.base = p[k]; body.client = CID;
+    try {
+      const res = await api(path + p.plate, {method: 'POST', body: JSON.stringify(body)});
+      const js = (res.headers.get('Content-Type') || '').startsWith('application/json');
+      if (res.status === 409 && js) { const r = await res.json(); $('saved').textContent = CONFLICT(r.kept); if (s.n === at) s.dirty = false; return; }
+      if (!res.ok || !js) { s.dirty = true; $('saved').textContent = res.status === 401 ? LOGGED_OUT : 'NOT SAVED: ' + (await res.text()).slice(0, 200); return; }
+      const r = await res.json(); if (r[k]) p[k] = r[k];
+      $('saved').textContent = done(r); if (s.n === at) s.dirty = false;
+    } catch (e) { s.dirty = true; $('saved').textContent = 'NOT SAVED: is the server running?'; }
+  });
+}
+const LOGGED_OUT = 'NOT SAVED: this browser is logged out of the editor. Open this address in a new tab and give the key, then come back here and change anything: everything on the page is saved with it.';
+const CONFLICT = kept => `NOT SAVED over the plate's file: it was changed on another computer after this page opened it. What you did here is kept apart, in ${kept} beside it. Reload (F5) to see the newer file.`;
 const key = (a, b) => [a[0], a[1], b[0], b[1]].map(v => Math.round(v)).join(',');
 const COL = {green: '#00a000', blue: '#2a6cff', orange: '#ff8c00', grey: '#999', sheet: '#00c8d8', red: '#ff8c00'};
 
@@ -95,7 +128,10 @@ new ResizeObserver(() => { if ($('bar').offsetHeight !== parseInt(cv.style.top))
 const toS = p => [(p[0] - view.x) * view.k, (p[1] - view.y) * view.k], toW = (sx, sy) => [sx / view.k + view.x, sy / view.k + view.y];
 
 async function load(n) {
-  $('saved').textContent = 'loading…'; P = await (await fetch('/data/' + n)).json(); tiles.clear(); sel.clear(); undo = [];
+  if (saveT) sendLines(); if (railT) sendRail();   // a change still waiting is saved now, to the plate it was made on
+  await saveQ;
+  if (P && unsaved()) { const s = $('saved').textContent; $('plate').value = P.plate; location.hash = P.plate; $('saved').textContent = s + ' (so plate ' + P.plate + ' stays open)'; return; }
+  $('saved').textContent = 'loading…'; P = await (await api('/data/' + n)).json(); tiles.clear(); sel.clear(); undo = [];
   lines = P.edges.map(e => ({k: key(e.a, e.b), a: e.a.slice(), b: e.b.slice(), a0: e.a.slice(), b0: e.b.slice(), src: e.src, state: e.state, name: e.name || '', verdict: null, added: false}));
   const by = new Map(lines.map(l => [l.k, l]));
   for (const s of (P.saved && P.saved.lines) || []) {
@@ -112,15 +148,11 @@ const sig = l => JSON.stringify([l.a, l.b, l.verdict || null, !!l.deck]);
 const claudes = l => !!l.c0 && l.c0 === sig(l);   // a line of Claude's check that Ben has not changed
 const moved = l => !l.added && (Math.abs(l.a[0] - l.a0[0]) + Math.abs(l.a[1] - l.a0[1]) + Math.abs(l.b[0] - l.b0[0]) + Math.abs(l.b[1] - l.b0[1]) > 0.5);
 const touched = l => l.added || l.verdict || moved(l) || l.deck;
-function save() {
-  dirty = true; $('saved').textContent = 'saving…'; clearTimeout(saveT);
-  saveT = setTimeout(async () => {
-    const out = lines.filter(touched).map(l => Object.assign({a0: l.a0, b0: l.b0, a: l.a.map(v => +v.toFixed(1)), b: l.b.map(v => +v.toFixed(1)), verdict: l.verdict, moved: moved(l), added: l.added, src: l.src, state: l.state, name: l.name}, l.deck ? {deck: true} : {}, claudes(l) ? {claude: true} : {}));   // deck: the edge of a bridge or viaduct deck (10 December 2026)
-    try {
-      const r = await (await fetch('/save/' + P.plate, {method: 'POST', body: JSON.stringify({plate: P.plate, saved_at: new Date().toISOString(), lines: out})})).json();
-      $('saved').textContent = 'saved: ' + r.lines + ' lines marked'; dirty = false;
-    } catch (e) { $('saved').textContent = 'NOT SAVED: is the server running?'; }
-  }, 500);
+function save() { changed('ver'); clearTimeout(saveT); saveT = setTimeout(sendLines, 500); }
+function sendLines() {
+  clearTimeout(saveT); saveT = null;
+  const out = lines.filter(touched).map(l => Object.assign({a0: l.a0, b0: l.b0, a: l.a.map(v => +v.toFixed(1)), b: l.b.map(v => +v.toFixed(1)), verdict: l.verdict, moved: moved(l), added: l.added, src: l.src, state: l.state, name: l.name}, l.deck ? {deck: true} : {}, claudes(l) ? {claude: true} : {}));   // deck: the edge of a bridge or viaduct deck (10 December 2026)
+  return send('/save/', P, {plate: P.plate, saved_at: new Date().toISOString(), lines: out}, 'ver', r => 'saved: ' + r.lines + ' lines marked');
 }
 function snap(what) { undo.push(what === 'rail' ? JSON.stringify({rail: rails}) : JSON.stringify(lines.map(l => [l.a, l.b, l.verdict, l.added, l.k, l.src, l.state, l.name, l.a0, l.b0, !!l.deck, l.c0 || null]))); if (undo.length > 80) undo.shift(); }
 function doUndo() { const u = undo.pop(); if (!u) return; const j = JSON.parse(u); if (j.rail) { rails = j.rail; rsel = null; rdraft = null; saveRail(); draw(); return; } lines = j.map(v => ({a: v[0], b: v[1], verdict: v[2], added: v[3], k: v[4], src: v[5], state: v[6], name: v[7], a0: v[8], b0: v[9], deck: !!v[10], c0: v[11] || undefined})); sel.clear(); save(); draw(); }
@@ -206,7 +238,7 @@ let drag = null, box = null, snapAt = null, msg = '';
 // ---- ink bins: a rule-based first guess at what every black mark is (ink_bins.py), shown as a coloured layer ----
 let BIN = null, binOn = new Set(), binTiles = new Map(), binShow = false, linesShow = true, fade = false;
 async function loadBins(n, keep) {
-  BIN = await (await fetch('/bins/' + n)).json(); binTiles.clear(); const b = $('binbox');
+  BIN = await (await api('/bins/' + n)).json(); binTiles.clear(); const b = $('binbox');
   if (!BIN.bins) { BIN = null; b.innerHTML = '<h4>Ink bins</h4>None made for this plate yet.'; return; }
   binOn = new Set(Object.keys(BIN.bins).map(Number).filter(k => !keep || keep.has(k)));
   b.innerHTML = '<h4>Ink bins: a first guess by rules, not checked</h4>' + Object.entries(BIN.bins).map(([k, v]) =>
@@ -219,7 +251,7 @@ async function loadBins(n, keep) {
   $('fDone').checked = railDone; $('fDone').onchange = () => { railDone = $('fDone').checked; if (railDone) { snap('rail'); for (const r of rails) delete r.src; } saveRail(); draw(); $('bbMsg').textContent = 'sort the ink again to see it'; };
   $('bbRun').onclick = async () => {
     $('bbRun').disabled = true; $('bbMsg').textContent = 'working…';
-    try { const r = await (await fetch('/runbins/' + P.plate, {method: 'POST'})).json(); if (!r.ok) { $('bbMsg').textContent = 'it failed: see the console'; console.log(r.out); $('bbRun').disabled = false; return; } await loadBins(P.plate, new Set(binOn)); draw(); }
+    try { const r = await (await api('/runbins/' + P.plate, {method: 'POST'})).json(); if (!r.ok) { $('bbMsg').textContent = 'it failed: see the console'; console.log(r.out); $('bbRun').disabled = false; return; } await loadBins(P.plate, new Set(binOn)); draw(); }
     catch (e) { $('bbMsg').textContent = 'no answer: is the server running?'; $('bbRun').disabled = false; }
   };
   for (const c of b.querySelectorAll('input[data-bin]')) c.onchange = () => { c.checked ? binOn.add(+c.dataset.bin) : binOn.delete(+c.dataset.bin); binTiles.clear(); draw(); };
@@ -240,14 +272,10 @@ function binTile(z, x, y) {
 // its own file (rail_ben.json), never in the street lines
 let rails = [], rsel = null, rdraft = null, railKind = 'railroad', railT = null, railDone = false;   // railDone: these tracks are all the rail on the plate
 const tlen = pts => { let L = 0; for (let i = 1; i < pts.length; i++) L += dist(pts[i - 1], pts[i]); return L; };
-function saveRail() {
-  $('saved').textContent = 'saving…'; clearTimeout(railT);
-  railT = setTimeout(async () => {
-    try {
-      const r = await (await fetch('/saverail/' + P.plate, {method: 'POST', body: JSON.stringify({plate: P.plate, saved_at: new Date().toISOString(), complete: railDone, tracks: rails.map(t => Object.assign({kind: t.kind, pts: t.pts.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)])}, t.src === 'rule' ? {src: 'rule'} : {}))})})).json();
-      $('saved').textContent = 'saved: ' + r.tracks + ' rail tracks';
-    } catch (e) { $('saved').textContent = 'NOT SAVED: is the server running?'; }
-  }, 400);
+function saveRail() { changed('rver'); clearTimeout(railT); railT = setTimeout(sendRail, 400); }
+function sendRail() {
+  clearTimeout(railT); railT = null;
+  return send('/saverail/', P, {plate: P.plate, saved_at: new Date().toISOString(), complete: railDone, tracks: rails.map(t => Object.assign({kind: t.kind, pts: t.pts.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)])}, t.src === 'rule' ? {src: 'rule'} : {}))}, 'rver', r => 'saved: ' + r.tracks + ' rail tracks');
 }
 function paintTrack(pts, kind, hot, rule) {   // rule: found by the rules and not checked yet (orange); his own are yellow
   const Y = rule ? '#ff8c00' : '#ffe600';   // as on the print: a railroad is a line with ticks across it, a streetcar is heavy dashes
@@ -409,9 +437,9 @@ $('bNew').onclick = () => setMode(mode === 'new' ? 'select' : 'new'); $('bDel').
 $('bRail').onclick = () => railMode('railroad'); $('bCar').onclick = () => railMode('streetcar');
 $('bHelp').onclick = () => { const h = $('help'); h.style.display = h.style.display === 'none' ? '' : 'none'; };
 for (const id of ['fMine', 'fFound', 'fGrey', 'fBlue', 'fSheet', 'fUn', 'fDel', 'fRail', 'fRailF']) $(id).onchange = draw;
-addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => { if (unsaved() || saveT || railT) { e.preventDefault(); e.returnValue = ''; } });
 (async () => {
-  const pl = await (await fetch('/plates')).json(); const stt = await (await fetch('/railstate')).json();   // rail checking: done, begun, or not begun
+  const pl = await (await api('/plates')).json(); const stt = await (await api('/railstate')).json();   // rail checking: done, begun, or not begun
   $('plate').innerHTML = pl.map(p => `<option value="${p}">${p}${stt[p] === 'done' ? ' \u2713 rail done' : stt[p] === 'begun' ? ' \u2026 rail begun' : ''}</option>`).join('');
   const want = location.hash.slice(1); if (pl.includes(want)) $('plate').value = want;
   $('plate').onchange = () => load($('plate').value); size(); load($('plate').value);
