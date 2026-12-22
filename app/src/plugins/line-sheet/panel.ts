@@ -877,7 +877,7 @@ export function keepFocus(from: HTMLElement, rebuild: () => HTMLElement | null):
   if (!field || !fresh) return;
   const b = fresh.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-field="${field}"]`);
   if (!b) return;
-  if (raw && b instanceof HTMLInputElement) {
+  if (raw && b instanceof HTMLInputElement && raw.value !== raw.drawn) {
     b.value = raw.value;
     if (raw.drawn !== undefined) b.dataset.drawn = raw.drawn;
     b.classList.toggle("bad", (a as HTMLInputElement).classList.contains("bad"));

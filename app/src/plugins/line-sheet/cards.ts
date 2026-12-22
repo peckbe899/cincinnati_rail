@@ -31,12 +31,35 @@ function numRow(
   apply: (v: number) => void,
   testid: string,
 ): void {
-  const i = el("input", { type: "number", step: String(step), value: value.toFixed(digits), disabled, testid });
+  // a text field: a number field does not tell what is selected in it, so typing over it could not be kept
+  const i = el("input", { type: "text", inputMode: "decimal", value: value.toFixed(digits), disabled, testid });
   i.setAttribute("aria-label", label);
-  i.addEventListener("change", () => {
-    const v = Number.parseFloat(i.value);
-    if (Number.isFinite(v)) apply(v);
+  // panel.ts keepFocus: a card built again under Ben's hands (a solve landed) has his text and what he selected. The
+  // browser says no "change" for a text put back like that, so Enter and leaving the field look at the text themselves.
+  i.dataset.field = testid;
+  i.dataset.drawn = i.value;
+  const read = (): number | null => {
+    const t = i.value.trim();
+    return t !== "" && Number.isFinite(Number(t)) ? Number(t) : null;
+  };
+  const commit = () => {
+    const v = read();
+    i.classList.toggle("bad", v === null);
+    if (v === null || i.value === i.dataset.drawn) return;
+    i.dataset.drawn = i.value;
+    apply(v);
+  };
+  i.addEventListener("change", commit);
+  i.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") commit();
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      i.value = ((read() ?? value) + (e.key === "ArrowUp" ? step : -step)).toFixed(digits);
+      commit();
+    }
   });
+  // a field that goes because the card is built again is left by nobody
+  i.addEventListener("blur", () => queueMicrotask(() => i.isConnected && commit()));
   kv.append(el("dt", {}, el("label", { textContent: label })), el("dd", {}, i));
 }
 

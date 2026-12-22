@@ -20,7 +20,7 @@ hashed files under ``/assets/`` are immutable, everything else (``/map/...``, ic
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -84,7 +84,11 @@ def file_response(request: Request, path: Path, *, cache_control: str = REVALIDA
 
 
 def contained_file(root: Path, rel: str) -> Path:
-    """The file ``rel`` under ``root``, contained; ``FileNotFound`` for anything else."""
+    """The file ``rel`` under ``root``, contained; ``FileNotFound`` for anything else.
+
+    One spelling per file: ``ok.json/``, ``sub//ok.json`` and ``./ok.json`` are not files."""
+    if rel != PurePosixPath(rel).as_posix():
+        raise FileNotFound("no such file")
     try:
         target = paths.contained(root, rel)
     except NotFound:

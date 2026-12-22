@@ -298,6 +298,15 @@ Increment 2 (next, in order; spec section 11):
   (0.2 s; passes alone, can fail when run after other test folders: 278 ms on 05c7014, 260 to 316 ms here),
   and `test_list_10k_resolves_under_200ms` (1 of 12 on 05c7014, 1 of 12 here). The 16 ms solve check in
   `sheet.spec.ts` stays flaky as before.
+  Checked again by two independent readers (22 Dec) and corrected, each with a test that failed before
+  (`tests/jobs/test_ask_ends.py`, `app/test/unit/options_*.test.ts`, `app/e2e/options.spec.ts`): a save undone while it
+  was being worked out could leave a row "updating" for ever, or on the figures of the design taken back; a failed or
+  cancelled run told only one of the rows that shared it; a row that could not be planned was planned over and over; the
+  sheet could keep solving on an older input when a newer one came at the wrong moment; a CSV made without the hub said
+  "current"; on laptop screens the sheet's error count was cut off, its speed band went without a word and its tables
+  had no room for a row; a level being typed in the ground or bend point card was lost when a solve landed (since I2.1;
+  the ground card's browser test failed 6 of 40 times on f4b906e, 0 of 40 now). A random test of saves, undos,
+  cancels and restarts against the scheduler ends right in 210 runs of 210 (it is not in the repository).
   Open, for Ben: the differences that are coloured (trip 5 s, speed 0.2 km/h, grade 0.5 per mille, curve 5 m, any
   error or warning) are proposals; whether a shallower station is better (now neither). Also open: just after a hub
   start the first opening of the table took 1.5 to 2.8 s, and the rows of a table that was open read "updating" for

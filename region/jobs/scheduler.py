@@ -16,7 +16,9 @@ waiting job (``key`` NULL) and the upstream job; when the upstream commits, the 
 **Coalescing and supersession.** A goal has at most one pending job: when a goal comes to want a new key, its
 queued job for an older key is cancelled, and a running one is cancelled by its token (a process job is killed
 1 s later; a thread job that ignores the token is abandoned and its answer dropped). A job still wanted by another
-view's goal is left alone.
+view's goal is left alone. A plan that read the records before the newest write the invalidator has taken in is made
+again before it is acted on, so an older plan never replaces a newer one. A job that Ben cancels, or that fails, tells
+every goal that wanted it, and every goal waiting for those.
 
 **Hosts and priorities.** Queued jobs run in priority order (0 focused pane, 1 open panes, 5 goals, 9 maintenance),
 oldest first within a priority, on the host their type names (``hosts``). Each type has a timeout.
@@ -40,14 +42,15 @@ to it, and each goal whose content moved gets the work for its new key queued. J
 ``effect = "truth"`` (the seed jobs) have their ``apply`` called after the key check and before the commit; no
 other code path of the scheduler writes to the store.
 
-**Invalidation.** A thread tails the store's outbox (``Store.events_since``) past ``cursor('invalidator')``, looks
-the changed refs up in ``result_dep`` (rows are written when a key is first wanted, so pending keys are covered
-too), and re-plans the watched goals that want or hold an affected key. An upstream result whose ``output_hash``
-changed re-plans its dependants (``job:`` refs); an unchanged one does not (early cutoff). Through the store's
+**Invalidation.** A thread tails the store's outbox (``Store.events_since``) past ``cursor('invalidator')``, looks the
+changed refs up in ``result_dep`` (rows are written when a key is first wanted, so pending keys are covered too), and
+re-plans the watched goals that want or hold an affected key. When an upstream goal has a result, the goals of its view
+that were planned on another output of it are planned again (``goals.out_of_step``); those planned on the same output
+are not (early cutoff). A goal that failed only because that one did is planned again too. Through the store's
 ``epoch``, ``last_seq`` and ``min_seq`` (``Store`` protocol members; a store without them only loses these checks), a
 new epoch (a restore, even one followed by new writes before the next poll), an outbox that went backwards or one
-pruned past the cursor re-plans every watched goal, because what changed is unknown. The epoch is remembered in
-memory, so a restore made while no scheduler runs is caught by the other two checks only.
+pruned past the cursor re-plans every watched goal, because what changed is unknown. The epoch is remembered in memory,
+so a restore made while no scheduler runs is caught by the other two checks only.
 
 **Asking** (``ask``, ``release``, ``peek``; the options table). A request that must not plan asks for many goals at
 once: they are watched, and each that is not current goes to the background planner, the first view asked before the
@@ -56,10 +59,12 @@ when its plan failed, when what it needs ran again and gave the same answer, and
 goal then still holds the last answer, so ``peek`` looks at the goals it stands on too). After any ``job`` event in a
 view, each goal asked for in that view sends one once it stands still. The monitor sends those the commits do not; with
 nothing asked it looks at nothing. An input that was refused (an ``Invalid``, such as a grade the train cannot climb)
-is not tried again by an ask; any other failure is. As soon as a write (or a changed file, or a restore) is seen to
-touch an asked goal or one it stands on, and before anything is planned, the goal's ``result`` event of status
-``stale`` says that its answer may move; the event of how it settles follows, whatever came of it. A row that is let go
-(``release``) by all who asked for it runs out in a minute, behind everything else, with what only it stood on.
+is not tried again by an ask; any other failure is (by a watch, a submit and the start of the hub too), wherever in the
+chain it was. While a write is being sorted into the goals it touches, ``peek`` calls no goal current. As soon as a
+write (or a changed file, or a restore) is seen to touch an asked goal or one it stands on, and before anything is
+planned, the goal's ``result`` event of status ``stale`` says that its answer may move; the event of how it settles
+follows, whatever came of it. A row that is let go (``release``) by all who asked for it runs out in a minute, behind
+everything else, with what only it stood on.
 
 **Leases.** A running job holds a lease (30 s) renewed by a heartbeat (every 5 s) while its scheduler is running or
 committing it. A lease that expires (its scheduler died, or could not record the job's end) re-queues the job, at
@@ -113,6 +118,8 @@ FINAL = ("done", "failed", "cancelled")
 MOVING = ("queued", "running", "waiting")
 """The states of a goal whose answer is being worked on."""
 FAILED = ("error", "cancelled")
+UPSTREAM_FAILED = "upstream failed: "
+"""How the error of a goal begins that failed because one it needs did."""
 ASK_PRIORITY = 4
 RELEASED_PRIORITY = 9
 RELEASED_S = 60.0
@@ -121,6 +128,7 @@ ASK_LOOK_S = 1.0
 """How often the monitor looks again at an asked goal that is still moving, when no event says something changed."""
 _RAISED = re.compile(r"^((?:\w+\.)*)([A-Za-z_]\w*): (.+)$")
 """The last line of a traceback: the error's module and class, and its words."""
+CANCELLED = "the work was cancelled"
 EventSink = Callable[[str, dict[str, Any]], None]
 
 
@@ -277,6 +285,10 @@ class Scheduler:
         self._listeners: list[EventSink] = [on_event] if on_event is not None else []
         self._hello: tuple[str, dict[str, Any]] | None = None
         self._epoch: str | None = None  # the truth DB's epoch as last seen by the invalidator
+        # the newest write the invalidator has begun to take in: a plan older than it is not applied (``_apply``)
+        self._taken = 0
+        # how many threads are planning again what a write, a changed file or a restore may have moved
+        self._sorting = 0
         self._wake = threading.Event()
         self._inval_wake = threading.Event()
         self._stopping = threading.Event()
@@ -339,7 +351,7 @@ class Scheduler:
         # (engine_build) or a file it reads moves its key though no record changed. Planning only, but a table open
         # in the last minutes leaves hundreds of goals: the background's are planned behind, once the hub answers
         try:
-            self.replan_all(defer=True)
+            self.replan_all(defer=True, reason="start")
         except Exception:
             log.exception("re-planning the watched goals at start failed; they are re-planned on their next change")
         self._wake.set()
@@ -571,8 +583,11 @@ class Scheduler:
                     if k in self._asking:
                         continue
                     if old is not None and live and self._keep(con, k, old, p, pr, expires):
-                        asked.moving = p["state"] in ("updating", "pending")
-                        asked.told = None if asked.moving else (p["state"], p["key"])
+                        if p["state"] in ("updating", "pending"):
+                            asked.told, asked.moving = None, True
+                        elif not asked.moving and (asked.told is None or asked.told[0] != "stale"):
+                            asked.told = (p["state"], p["key"])
+                        # else another asker still waits for the event that ends the doubt
                         continue
                     self._asking.add(k)
                     asked.told, asked.moving = None, True
@@ -623,13 +638,15 @@ class Scheduler:
             return p
 
     def ensure_watched(self, type: str, scope: str, view: View, priority: int = 5) -> bool:
-        """Watch ``(type, scope, view)`` for ever unless it is watched already (a pane's priority and the goal's
-        answer are left as they are). The live hub's background goals. Returns whether a watch was added."""
+        """Watch ``(type, scope, view)`` for ever unless it is already (a pane that watches it for a while keeps its
+        priority). The live hub's background goals. Returns whether a watch was added."""
         self.registry.get(type)
         with self._lock, self.cache.tx() as con:
             g = goals.get(con, type, scope, view.token())
-            if g is not None and g["watch"] and (g["expires"] is None or g["expires"] > now_s()):
-                return False
+            if g is not None and goals.is_live(g):
+                if g["expires"] is None:
+                    return False
+                priority = min(int(priority), int(g["priority"]))
         self.watch_goal(type, scope, view, priority=priority, ttl_s=None)
         return True
 
@@ -678,7 +695,9 @@ class Scheduler:
             goals.upsert(con, type, scope, view.token(), priority=9, pinned=on)
 
     def cancel(self, job_id: str) -> None:
-        """Cancel a queued or running job (a running process job is killed after 1 s)."""
+        """Cancel a queued or running job (a running process job is killed after 1 s). What waits for it fails, and
+        says why; it is tried again when it is asked for again."""
+        stopped: list[tuple[str, str]] = []
         with self._lock:
             row = self._row(job_id)
             if row is None:
@@ -687,10 +706,13 @@ class Scheduler:
                 with self.cache.tx() as con:
                     self._cancel_row(con, row, "cancelled")
                     if row["key"]:
-                        con.execute(
-                            "UPDATE goal SET state = 'cancelled', updated = ? WHERE type = ? AND want_key = ?",
-                            (now_iso(), row["type"], row["key"]),
-                        )
+                        stopped = [(g["scope"], g["view"]) for g in goals.wanting(con, row["type"], row["key"])]
+                    else:
+                        stopped = [(row["scope"], row["view"])]
+                    for scope, view in stopped:
+                        goals.set_state(con, row["type"], scope, view, state="cancelled")
+            for scope, view in stopped:
+                self._fail_waiting(ref_job(row["type"], scope), view, CANCELLED)
         self._flush()
 
     def jobs(self, active: bool = True, limit: int = 500) -> list[dict[str, Any]]:
@@ -734,18 +756,21 @@ class Scheduler:
         """Re-plan the watched goals that depend on ``refs`` (``file:`` refs after a file changed, for example)."""
         refs = set(refs)
         params = any(parse_ref(r)[0] == "param" for r in refs)
-        items = self._affected(refs, set(), set(), params)
-        self._doubt(items)
-        self._drain(items, defer=True)
+        with self._sort():
+            items = self._affected(refs, set(), set(), params)
+            self._doubt(items)
+            self._drain(items, defer=True)
 
-    def replan_all(self, *, defer: bool = False) -> None:
+    def replan_all(self, *, defer: bool = False, reason: str = "resync") -> None:
         """Re-plan every watched goal (at start, after the outbox was reset, a restore or a new server epoch). With
-        ``defer`` the background goals go to the background planner."""
-        with self._lock, self.cache.tx() as con:
-            found = goals.watched(con)
-        items: list[tuple] = [("replan", g, "resync") for g in found]
-        self._doubt(items)
-        self._drain(items, defer=defer)
+        ``defer`` the background goals go to the background planner. With the ``reason`` ``start``, what failed for a
+        passing reason is tried once more."""
+        with self._sort():
+            with self._lock, self.cache.tx() as con:
+                found = goals.watched(con)
+            items: list[tuple] = [("replan", g, reason) for g in found]
+            self._doubt(items)
+            self._drain(items, defer=defer)
 
     def evict(self, max_bytes: int) -> dict[str, int]:
         """LRU eviction down to ``max_bytes`` of blobs, sparing pinned goals; then drop dependency rows of keys
@@ -861,7 +886,7 @@ class Scheduler:
 
     def _waited_on(self, g: Any) -> list[dict[str, Any]]:
         """The goals a failed goal was waiting for when it failed (none when it failed by itself)."""
-        if g["want_key"]:
+        if g["want_key"] or not str(g["error"] or "").startswith(UPSTREAM_FAILED):
             return []
         job = self.cache.one(
             "SELECT waiting FROM job WHERE type = ? AND scope = ? AND view = ? ORDER BY id DESC LIMIT 1",
@@ -875,12 +900,20 @@ class Scheduler:
                 out.append(dict(up))
         return out
 
+    def _mended(self, g: Any, depth: int = 0) -> bool:
+        """Whether what a failed goal waited for is no longer in its way: it is worked out now, or failed for the same
+        reason further up."""
+        ups = self._waited_on(g) if depth < 20 else []
+        return bool(ups) and all(
+            u["state"] == "ok" or (u["state"] == "error" and self._mended(u, depth + 1)) for u in ups
+        )
+
     def _cause(self, g: Any, depth: int = 0) -> tuple[str, bool]:
         """Why a goal failed, in the words of the job that failed first, and whether that job refused its inputs."""
         if g is None:
             return "it could not be worked out", False
         if g["state"] == "cancelled":
-            return "the work was cancelled", False
+            return CANCELLED, False
         if g["want_key"]:
             res = self.cache.one("SELECT error FROM result WHERE key = ? AND status = 'error'", (g["want_key"],))
             if res is not None and res["error"]:
@@ -928,9 +961,23 @@ class Scheduler:
         return True
 
     def _behind(self) -> bool:
-        """Whether the invalidator has not yet taken in the newest write."""
+        """Whether the invalidator has not yet taken in the newest write (or a database that went back), or goals are
+        being planned again on its thread or another's (``_sort``)."""
+        if self._sorting:
+            return True
         last_seq = getattr(self.store, "last_seq", None)
-        return self._started and callable(last_seq) and int(self.cache.cursor("invalidator") or 0) < int(last_seq())
+        return self._started and callable(last_seq) and int(self.cache.cursor("invalidator") or 0) != int(last_seq())
+
+    @contextlib.contextmanager
+    def _sort(self) -> Iterator[None]:
+        """While this block runs, what moved is still being found out: no asked goal is said to be current."""
+        with self._lock:
+            self._sorting += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._sorting -= 1
 
     def _to_plan(self) -> set[str | None]:
         """The views the background planner still has work for."""
@@ -973,8 +1020,7 @@ class Scheduler:
                     continue
                 if p["state"] == "error":
                     g = goals.get(self.cache.con, *k)
-                    ups = self._waited_on(g) if g is not None and g["state"] in FAILED else []
-                    if ups and all(u["state"] == "ok" for u in ups):
+                    if g is not None and g["state"] in FAILED and self._mended(g):
                         self._asking.add(k)
                         asked.moving = True
                         again.append((int(g["priority"]), k))
@@ -1019,6 +1065,7 @@ class Scheduler:
                 return []
         try:
             plan = self.planner.plan(k[0], k[1], View.parse(k[2]), reuse=True)
+            applied = self._apply(plan, priority, "ask", None)
         except Exception as e:
             with self._lock:
                 self._asking.discard(k)
@@ -1029,10 +1076,24 @@ class Scheduler:
                 self._say(k, "error", None)
             return []
         with self._lock:
-            try:
-                return [] if self._closed else self._want(plan, priority, "ask", None)[1]
-            finally:
-                self._asking.discard(k)
+            self._asking.discard(k)
+        return applied[1] if applied is not None else []
+
+    def _apply(
+        self, plan: Plan, priority: int, reason: str, reuse: str | None
+    ) -> tuple[dict[str, Any], list[tuple]] | None:
+        """``_want``, for a plan no older than the newest write the invalidator has begun to take in; an older one is
+        made again first. The invalidator looks for the goals a write moves in what they want at that moment, so a
+        plan made before the write and applied after would stand for ever (a plan that waited behind other work,
+        while the design went back to what it was). A newer write finds what is wanted here by itself. None when the
+        scheduler has stopped; raises what planning raises."""
+        while True:
+            with self._lock:
+                if self._closed:
+                    return None
+                if not self.planner.outdated(plan, self._taken):
+                    return self._want(plan, priority, reason, reuse)
+            plan = self.planner.plan(plan.type, plan.scope, plan.view, reuse=True)
 
     # ---------------------------------------------------------------------------------------------- the work
 
@@ -1059,10 +1120,14 @@ class Scheduler:
                 with self._background(pr > self.PANE_PRIORITY):
                     if kind == "want":
                         _, plan, priority, reason, reuse = item
-                        with self._lock:
-                            if self._closed:
-                                break
-                            out, more = self._want(plan, priority, reason, reuse)
+                        try:
+                            applied = self._apply(plan, priority, reason, reuse)
+                        except Exception as e:
+                            self._not_planned(plan.type, plan.scope, plan.view.token(), reuse, e)
+                            continue
+                        if applied is None:
+                            break
+                        out, more = applied
                         if not first_set:
                             first, first_set = out, True
                         work.extend(more)
@@ -1085,7 +1150,7 @@ class Scheduler:
             try:
                 up = self.planner.plan(utype, uscope, view, reuse=True)
             except Exception as e:
-                return [("upfailed", utype, uscope, view, f"planning {utype}/{uscope} failed: {e}")]
+                return [("upfailed", utype, uscope, view, f"planning {utype}/{uscope} failed: {e}", True)]
             with self._lock, self.cache.tx() as con:
                 dgoal = goals.get(con, down[0], down[1], down[2]) or {}
                 watch = bool(dgoal.get("watch"))
@@ -1105,11 +1170,11 @@ class Scheduler:
         if kind == "ask":
             return self._plan_asked(item[1], int(item[2]))
         if kind == "ready":
-            _, rtype, rscope, changed, *rest = item
-            return self._ready(rtype, rscope, changed, rest[0] if rest else None)
+            _, rtype, rscope, views = item
+            return self._ready(rtype, rscope, views)
         if kind == "upfailed":
-            _, utype, uscope, view, text = item
-            self._fail_waiting(ref_job(utype, uscope), view.token() if view else None, text)
+            _, utype, uscope, view, text, *sure = item
+            self._fail_waiting(ref_job(utype, uscope), view.token() if view else None, text, sure=bool(sure))
             return []
         if kind == "replan":
             _, g, reason = item
@@ -1117,10 +1182,7 @@ class Scheduler:
             try:
                 plan = self.planner.plan(g["type"], g["scope"], view, reuse=True)
             except Exception as e:
-                log.warning("re-planning %s/%s in %s failed: %s", g["type"], g["scope"], g["view"], e)
-                with self._lock, self.cache.tx() as con:
-                    goals.set_state(con, g["type"], g["scope"], g["view"], state="error", error=str(e)[:2000])
-                    self._touch(g["view"])
+                self._not_planned(g["type"], g["scope"], g["view"], None, e)
                 return []
             return [("want", plan, int(g["priority"]), reason, None)]
         if kind == "replan_job":
@@ -1128,10 +1190,22 @@ class Scheduler:
             try:
                 plan = self.planner.plan(row["type"], row["scope"], View.parse(row["view"]), reuse=True)
             except Exception as e:
-                self._fail_row(row["id"], f"planning failed: {e}", traceback.format_exc())
+                self._not_planned(row["type"], row["scope"], row["view"], row["id"], e)
                 return []
             return [("want", plan, int(row["priority"]), "upstream", row["id"])]
         return []
+
+    def _not_planned(self, t: str, s: str, v: str, jid: str | None, e: Exception) -> None:
+        """A goal, or its queued job ``jid``, could not be planned again."""
+        if self._closed:
+            return
+        if jid is not None:
+            self._fail_row(jid, f"planning failed: {e}", "".join(traceback.format_exception(e)))
+            return
+        log.warning("re-planning %s/%s in %s failed: %s", t, s, v, e)
+        with self._lock, self.cache.tx() as con:
+            goals.set_state(con, t, s, v, state="error", error=str(e)[:2000])
+            self._touch(v)
 
     @staticmethod
     def _item_priority(item: tuple) -> int:
@@ -1345,14 +1419,17 @@ class Scheduler:
             self._touch(v)
         with self.cache.tx() as con:
             goal = goals.get(con, t, s, v) or goals.upsert(con, t, s, v, priority=priority)
-            if plan.key is None:
-                waiting = json.dumps(plan.missing)
+            if reuse is None:
+                # its job that waits goes on with this plan: a cancelled one would read as work that was stopped
                 existing = con.execute(
                     "SELECT id FROM job WHERE type = ? AND scope = ? AND view = ? AND state = 'queued' AND key IS NULL "
                     "ORDER BY id",
                     (t, s, v),
                 ).fetchone()
-                jid = reuse or (existing[0] if existing else None)
+                reuse = existing[0] if existing else None
+            if plan.key is None:
+                waiting = json.dumps(plan.missing)
+                jid = reuse
                 self._supersede(con, t, s, v, keep_key=None, keep_job=jid)
                 if jid is None:
                     jid = self._insert_job(con, plan, priority, reason, key=None, waiting=waiting)
@@ -1362,8 +1439,10 @@ class Scheduler:
                 down = (t, s, v)
                 for ref in plan.missing:
                     utype, uscope = plan.needs[ref]
-                    # an ask goes on up the chain: what failed there for a passing reason is tried again
-                    more.append(("upstream", utype, uscope, plan.view, priority, down, *([reason] * (reason == "ask"))))
+                    # one that asks for it now goes on up the chain: what failed there for a passing reason is tried
+                    # again
+                    again = ["ask"] if reason in ("ask", "submit", "goal", "start") else []
+                    more.append(("upstream", utype, uscope, plan.view, priority, down, *again))
                 more += self._watch_upstreams(con, plan, goal, priority, skip=set(plan.missing))
                 return {"key": None, "state": "queued", "job": jid}, more
 
@@ -1382,16 +1461,11 @@ class Scheduler:
                 if prev == key and reason == "ask" and (t, s, v) in self._asked:
                     self._result_event(t, s, v, key, "ok", prev)
                 if prev != key:
-                    prev_hash = None
-                    if prev:
-                        r = con.execute("SELECT output_hash FROM result WHERE key = ?", (prev,)).fetchone()
-                        prev_hash = r[0] if r else None
                     self._result_event(t, s, v, key, "ok", prev)
-                    more.append(("ready", t, s, prev_hash != res["output_hash"], {v}))
-                elif reason in ("upstream", "ask"):
-                    # it landed after the plan of a job that waits for it had looked, and before that job was written
-                    # down as waiting: nobody else tells that job
-                    more.append(("ready", t, s, False, {v}))
+                # with the key it had there can be work too: a job that waits for it, when it landed after that job's
+                # plan had looked and before it was written down as waiting, or when a save was undone before it was
+                # worked out; and a goal planned while this one was elsewhere
+                more.append(("ready", t, s, {v}))
                 return {"key": key, "state": "hit", "job": None}, more
 
             active = con.execute(
@@ -1399,13 +1473,13 @@ class Scheduler:
             ).fetchone()
             failed = res is not None and res["status"] == "error" and active is None
             before = failed and reason in ("invalidated", "upstream", "resync") and goal.get("want_key") == key
-            if before or (failed and reason == "ask" and _said(str(res["error"] or ""))[1]):
-                # the same inputs failed before; only an explicit submit or watch runs them again (an ask does too,
-                # unless the inputs were refused)
+            if before or (failed and reason in ("ask", "start") and _said(str(res["error"] or ""))[1]):
+                # the same inputs failed before; only an explicit submit or watch runs them again (an ask, a start
+                # and what a submit or a watch stands on do too, unless the inputs were refused)
                 if reuse:
                     self._close_row(con, reuse, "failed", "the same inputs failed before")
                 words = str(res["error"] or "").strip().splitlines()[-1:] or ["it failed"]
-                if not before:
+                if not before or goal.get("state") not in FAILED:
                     goals.set_state(con, t, s, v, want_key=key, state="error", error=words[0][:500])
                 # a job waiting for this one would wait for ever
                 more.append(("upfailed", t, s, plan.view, words[0][:500]))
@@ -1548,11 +1622,11 @@ class Scheduler:
                     continue
             self._cancel_row(con, r, "superseded by newer inputs")
 
-    def _ready(self, t: str, s: str, changed: bool, views: set[str] | None = None) -> list[tuple]:
-        """Work after a result of ``(t, s)`` became current: plan waiting jobs again, and when its output changed,
-        re-plan the watched goals that depend on it. ``views``: the views whose goal of ``(t, s)`` changed its
-        output (None: unknown, every view). Keys are by content, so a downstream goal in another view, whose own
-        ``(t, s)`` did not move, keeps its plan: a save in one scenario never re-plans the chains of the others."""
+    def _ready(self, t: str, s: str, views: set[str] | None) -> list[tuple]:
+        """Work after a result of ``(t, s)`` became current in ``views`` (None: unknown, every view): plan waiting jobs
+        again, and re-plan the watched goals that were planned on another output of it than it has now, or that failed
+        for its sake. Keys are by content, so a downstream goal in another view, whose own ``(t, s)`` did not move,
+        keeps its plan: a save in one scenario never re-plans the chains of the others."""
         ref = ref_job(t, s)
         items: list[tuple] = []
         pattern = "%" + json.dumps(ref)[1:-1] + "%"
@@ -1564,14 +1638,15 @@ class Scheduler:
             if others and self._still_coming(others, r["view"]):
                 continue  # the last of its upstreams to land plans it (once, not once per upstream)
             items.append(("replan_job", dict(r)))
-        if changed:
-            keys = {r[0] for r in self.cache.query("SELECT DISTINCT key FROM result_dep WHERE ref = ?", (ref,))}
-            with self._lock, self.cache.tx() as con:
+        with self._lock, self.cache.tx() as con:
+            if views is None:
+                keys = {r[0] for r in con.execute("SELECT DISTINCT key FROM result_dep WHERE ref = ?", (ref,))}
                 found = goals.watched(con, keys=keys) if keys else []
-            if views is not None:
-                found = [g for g in found if g["view"] in views]
-            items += [("replan", g, "upstream") for g in found]
-        return items
+            else:
+                found = goals.out_of_step(con, t, s, views)
+            # what failed only because something it needs did, and that is over now
+            found += [g for g in goals.failed_with(con, UPSTREAM_FAILED, views) if self._mended(g)]
+        return items + [("replan", g, "upstream") for g in found]
 
     def _still_coming(self, refs: list[str], view: str) -> bool:
         """Whether any of these ``job:`` refs is still being worked on in ``view`` (its goal queued, running or
@@ -1587,20 +1662,36 @@ class Scheduler:
                     return True
         return False
 
-    def _fail_waiting(self, ref: str, view: str | None, text: str) -> None:
+    def _fail_waiting(self, ref: str, view: str | None, text: str, *, sure: bool = False) -> None:
+        """What waits for ``ref`` fails with it. The news may come late: when the goal of ``ref`` has its answer by now
+        (a save that was undone), the job that waits is planned on that, and when it is worked on again, the job goes
+        on waiting. ``sure``: it cannot be planned, whatever its goal still holds."""
         pattern = "%" + json.dumps(ref)[1:-1] + "%"
         rows = self.cache.query(
             "SELECT * FROM job WHERE state = 'queued' AND key IS NULL AND waiting LIKE ?", (pattern,)
         )
+        back = []
         for r in rows:
-            if view is None or r["view"] == view:
-                self._fail_row(r["id"], f"upstream failed: {text}", text)
+            if (view is None or r["view"] == view) and self._fail_row(
+                r["id"], UPSTREAM_FAILED + text, text, because=None if sure else ref
+            ):
+                back.append(("replan_job", dict(r)))
+        if back:
+            self._drain(back, defer=True)
 
-    def _fail_row(self, jid: str, msg: str, detail: str) -> None:
+    def _fail_row(self, jid: str, msg: str, detail: str, *, because: str | None = None) -> bool:
+        """Fail a job and what waits for it. ``because``: the ``job:`` ref it fails for, unless its goal is not failed
+        any more; returns whether that has its answer now, so that the job can be planned again."""
         with self._lock, self.cache.tx() as con:
             row = con.execute("SELECT * FROM job WHERE id = ?", (jid,)).fetchone()
             if row is None or row["state"] not in ACTIVE:
-                return
+                return False
+            if because is not None:
+                up = goals.get(con, *parse_ref(because)[1].split("/", 1), row["view"])
+                if up is not None and up["state"] == "ok":
+                    return True
+                if up is not None and up["state"] in MOVING:
+                    return False
             con.execute(
                 "UPDATE job SET state = 'failed', msg = ?, error = ?, finished = ? WHERE id = ?",
                 (msg[:500], detail, now_iso(), jid),
@@ -1611,7 +1702,13 @@ class Scheduler:
             self._plans.pop(jid, None)
             ref = ref_job(row["type"], row["scope"])
             view = row["view"]
+            # another view that wants the same key has no job left: it gets one of its own
+            others = goals.wanting(con, row["type"], row["key"]) if row["key"] else []
         self._fail_waiting(ref, view, msg)
+        others = [g for g in others if g["state"] in ACTIVE and goals.is_live(g)]
+        if others:
+            self._drain([("replan", g, "upstream") for g in others], defer=True)
+        return False
 
     # ------------------------------------------------------------------------------------------- dispatching
 
@@ -1905,7 +2002,9 @@ class Scheduler:
                             "changed": [],
                         },
                     )
-        self._fail_waiting(ref_job(t, s), v, summary)
+        # scenarios with the same content share the job: what waits for it waits in each one's own view
+        for scope, view in {(s, v), *((g["scope"], g["view"]) for g in wanting)}:
+            self._fail_waiting(ref_job(t, scope), view, summary)
 
     def _commit(self, row: dict[str, Any], plan: Plan, output: Output, ms: float) -> None:
         jid, t, s, v, key = row["id"], row["type"], row["scope"], row["view"], row["key"]
@@ -1929,7 +2028,8 @@ class Scheduler:
             try:
                 p = self.planner.plan(t, g["scope"], View.parse(g["view"]), reuse=True)
             except Exception as e:
-                log.warning("re-planning %s/%s in %s failed: %s", t, g["scope"], g["view"], e)
+                self._not_planned(t, g["scope"], g["view"], None, e)
+                moved_goals.add((g["scope"], g["view"]))
                 continue
             if p.key != key:
                 moved_goals.add((g["scope"], g["view"]))
@@ -1957,7 +2057,7 @@ class Scheduler:
             for raw in enc.data.values():
                 self.cache.put_blob(raw)
         follow: list[tuple] = []
-        updated: list[tuple[dict[str, Any], str | None, str | None]] = []
+        updated: list[tuple[dict[str, Any], str | None]] = []
         with self._lock:
             if self._owned(jid) is None or self._closed:
                 return
@@ -2028,13 +2128,8 @@ class Scheduler:
                     for g in goals.wanting(con, t, key):
                         if (g["scope"], g["view"]) in moved_goals:
                             continue
-                        prev = g.get("latest_key")
-                        prev_hash = None
-                        if prev and prev != key:
-                            r = con.execute("SELECT output_hash FROM result WHERE key = ?", (prev,)).fetchone()
-                            prev_hash = r[0] if r else None
                         goals.set_state(con, g["type"], g["scope"], g["view"], latest_key=key, state="ok", error=None)
-                        updated.append((g, prev, prev_hash))
+                        updated.append((g, g.get("latest_key")))
                     self._job_event({**row, "state": "done", "progress": 1.0, "msg": ""})
                 else:
                     ok = con.execute("SELECT 1 FROM result WHERE key = ? AND status = 'ok'", (key,)).fetchone()
@@ -2058,15 +2153,13 @@ class Scheduler:
                         )
                     self._log(con, jid, "info", f"inputs moved during the run (now {replan.key}); result stored stale")
             if valid:
-                changed_output = False
-                moved_views: set[str] = set()
-                for g, prev, prev_hash in updated:
+                for g, prev in updated:
                     if prev != key:
                         self._result_event(g["type"], g["scope"], g["view"], key, "ok", prev)
-                        if prev_hash != enc.output_hash:
-                            changed_output = True
-                            moved_views.add(g["view"])
-                follow.append(("ready", t, s, changed_output or not updated, moved_views if updated else None))
+                landed: dict[str, set[str]] = {}
+                for g, _prev in updated:
+                    landed.setdefault(g["scope"], set()).add(g["view"])
+                follow += [("ready", t, scope, views) for scope, views in landed.items()] or [("ready", t, s, None)]
             else:
                 follow.append(("want", replan, int(row["priority"]), "stale", jid))
         follow += [("want", p, pr, "stale", None) for p, pr in moved_others]
@@ -2238,6 +2331,16 @@ class Scheduler:
         epoch = getattr(self.store, "epoch", None)  # Store.epoch; a fake without it skips the check
         return str(epoch()) if callable(epoch) else None
 
+    def _start_over(self, seq: int) -> None:
+        """What changed up to ``seq`` is unknown (a restore, a pruned outbox): follow the outbox from there and plan
+        every goal."""
+        with self._sort():
+            with self._lock:
+                self._taken = seq
+            self.cache.set_cursor("invalidator", seq)
+            self._fg_rewound(seq)
+            self.replan_all(defer=True)
+
     def _invalidate_once(self) -> None:
         cursor = self.cache.cursor("invalidator") or 0
         epoch = self._store_epoch()
@@ -2249,28 +2352,23 @@ class Scheduler:
                 # every goal (seq comparisons alone miss a restore followed by new writes before this poll)
                 last = int(last_seq()) if callable(last_seq) else 0
                 log.warning("the truth DB has a new epoch (%s, was %s); re-planning every goal", epoch, seen)
-                self.cache.set_cursor("invalidator", last)
                 cursor = last
-                self._fg_rewound(last)
-                self.replan_all(defer=True)
+                self._start_over(last)
         if cursor and callable(last_seq):
             last = int(last_seq())
             if last < cursor:
                 # the outbox went backwards (a restored truth DB): what changed is unknown, so plan every goal
                 log.warning("the outbox ends at %s, before the cache's cursor %s; re-planning every goal", last, cursor)
-                self.cache.set_cursor("invalidator", last)
                 cursor = last
-                self._fg_rewound(last)
-                self.replan_all(defer=True)
+                self._start_over(last)
         min_seq = getattr(self.store, "min_seq", None)  # Store.min_seq, as above
         if cursor and callable(min_seq):
             first = int(min_seq())
             if first > cursor + 1:
                 # events after the cursor were pruned from the outbox: what they changed is unknown
                 log.warning("the outbox starts at %s, past the cursor %s; re-planning every goal", first, cursor)
-                self.replan_all(defer=True)
-                self.cache.set_cursor("invalidator", first - 1)
                 cursor = first - 1
+                self._start_over(cursor)
         while not self._stopping.is_set():
             events = self.store.events_since(cursor, 1000)
             if not events:
@@ -2299,6 +2397,8 @@ class Scheduler:
                     else:
                         layers = None
             params = PARAM_KIND in kinds or PARAM_KIND in bulk
+            with self._lock:
+                self._taken = int(events[-1]["seq"])
             items = self._affected(rec_refs, kinds, bulk, params, by_kind=by_kind, layers=layers)
             if items:
                 self._doubt(items)
@@ -2391,6 +2491,11 @@ class Scheduler:
         if layers is not None:
             seen: dict[str, bool] = {}
             hit = [g for g in hit if self._sees(g["view"], layers, seen)]
+        # one planned alone between a save and its undo: what it stands on never moved, so nothing else tells it
+        have = {(g["type"], g["scope"], g["view"]) for g in hit}
+        with self._lock, self.cache.tx() as con:
+            astray = goals.astray(con, {g["view"] for g in hit})
+        hit += [g for g in astray if (g["type"], g["scope"], g["view"]) not in have]
         return [("replan", g, "invalidated") for g in hit]
 
     def _sees(self, token: str, layers: set[str], seen: dict[str, bool]) -> bool:

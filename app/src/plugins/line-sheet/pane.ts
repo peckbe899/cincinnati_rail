@@ -145,8 +145,9 @@ const RAIL_WAIT_MS = 100;
 /** A docked sheet lower than this folds its tables away: the plot needs the room. */
 const SHORT_PX = 640;
 /** On a canvas lower than this the run band is left out, or it would leave the plot a strip: the run's panel beside
- * the plot has its times. */
-const RUN_ROOM_PX = 380;
+ * the plot has its times, and a line on the canvas says so. The sheet alone on a scenario, in a
+ * window 864 px high, has 350. */
+const RUN_ROOM_PX = 340;
 /** The sheet asks its run once its first solves have landed, and at the latest this long after it opens the section
  * (a whole solve that never lands, from a read or a worker that hangs, must not leave the sheet without its run). */
 export const RUN_ASK = { latestMs: 10_000 };
@@ -232,6 +233,9 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
   solveInfo.dataset.testid = "solve-info";
   const serverInfo = Object.assign(document.createElement("span"), { className: "muted" });
   serverInfo.dataset.testid = "server-info";
+  // what is of less use while the bar is short of room: each of them shows whole, or not at all (shell.css)
+  const infos = Object.assign(document.createElement("span"), { className: "sheet-infos" });
+  infos.append(profileInfo, solveInfo, serverInfo);
   // The live hub's mark while this section is being imported or re-solved (region/live)
   const pendingMark = Object.assign(document.createElement("span"), { className: "pending-mark" });
   pendingMark.dataset.testid = "pending";
@@ -273,7 +277,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
   const tablesBtn = Object.assign(document.createElement("button"), {
     type: "button",
     textContent: "Tables",
-    title: "Show or fold away the stations and PVI tables under the plot",
+    title: "Show or fold away the stations and PVI tables under the plot (in its place on a low sheet)",
   });
   tablesBtn.dataset.testid = "sheet-tables";
   // The options table (plugins/options): this line in several scenarios, a row each.
@@ -326,9 +330,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     title,
     designMark,
     summary,
-    profileInfo,
-    solveInfo,
-    serverInfo,
+    infos,
     pendingMark,
     saveBtn,
     discard,
@@ -499,7 +501,10 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
   runToggle.className = "run-toggle";
   runToggle.dataset.testid = "run-toggle";
   runToggle.hidden = true;
-  canvasWrap.append(runToggle);
+  // on a canvas too low for the band: that it is left out, and how to have it
+  const runNote = Object.assign(document.createElement("div"), { className: "run-note", hidden: true });
+  runNote.dataset.testid = "run-note";
+  canvasWrap.append(runToggle, runNote);
   root.append(bar, toolsRow, notice, canvasWrap, side, tables, pop);
   el.append(root);
 
@@ -1148,9 +1153,17 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
   /** The input the full solve's worker holds (stash), so a new one from the hub is sent again. */
   let stashedSsi: SectionSolveInput | null = null;
   const SSI_STASH = "section_solve_input";
+  /** Send the worker this input unless it holds it. A newer one can arrive while it is on its way, so what is noted
+   * is what was sent, never what `ssi` has become. */
+  const stash = async (engine: EngineHandle, x: SectionSolveInput) => {
+    if (stashedSsi === x) return;
+    await engine.stash(SSI_STASH, x);
+    stashedSsi = x;
+  };
   const SOLVED_TYPED = ["limit_tube", "limit_box", "ground.finished", "ground.surface", "ground.bed"] as const;
   const solveFull = async () => {
-    if (!ssi) return;
+    const sent = ssi;
+    if (!sent) return;
     if (fullBusy) {
       fullAgain = true;
       return;
@@ -1163,13 +1176,10 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
       // the long arrays come back moved, not copied, so the page's thread is never held by the whole solve
       // the profile as Ben's draft or record holds it, never with the design laid in: its answer says which design
       // the profile is drawn with (design), and is the same solve either way (engine/test/port/default_design.test.ts)
-      const inp = solveInputOf(ssi, raw(), sideDraft);
+      const inp = solveInputOf(sent, raw(), sideDraft);
       const t0 = performance.now();
       fullEngine ??= createEngine();
-      if (stashedSsi !== ssi) {
-        await fullEngine.stash(SSI_STASH, ssi);
-        stashedSsi = ssi;
-      }
+      await stash(fullEngine, sent);
       const ov = settingsOverride();
       const out = await fullEngine.solve(
         "section.solve",
@@ -1177,7 +1187,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
           doc: inp.doc,
           platforms: inp.platforms,
           access: inp.access,
-          ...(ov ? { settings: { ...ssi.settings, ...ov } } : {}),
+          ...(ov ? { settings: { ...sent.settings, ...ov } } : {}),
         },
         { engineBuild: host.events.status().engine_build ?? undefined, base: SSI_STASH, typed: SOLVED_TYPED },
       );
@@ -1203,7 +1213,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
         solveInfo.dataset.fullMs = String(performance.now() - t0);
         solveInfo.dataset.fullEngineMs = String(out.ms);
         solveInfo.dataset.fullRev = String(Number(solveInfo.dataset.fullRev ?? 0) + 1);
-        if (rev !== editRev) fullAgain = true;
+        if (rev !== editRev || ssi !== sent) fullAgain = true;
         draw();
         renderLineSoon();
         if (selected?.kind === "pvi" || selected?.kind === "gp") renderCard();
@@ -1230,11 +1240,24 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     const removed = fs.length - liveN;
     const errors = fs.reduce((n, f) => n + f.flags.filter((x) => x.sev === "error").length, 0);
     const warns = fs.reduce((n, f) => n + f.flags.filter((x) => x.sev === "warn").length, 0);
-    summary.textContent = fs.length
-      ? `${liveN} stations${removed ? `, ${removed} removed` : ""}${errors ? `, ${errors} station error${errors > 1 ? "s" : ""}` : ""}${warns ? `, ${warns} station warning${warns > 1 ? "s" : ""}` : ""}`
-      : "";
-    summary.title = summary.textContent
-      ? `${summary.textContent}. The errors and warnings here are of the stations alone; the line summary and the options table count the whole line's, crossings and structures too`
+    const count = (n: number, what: string) => (n ? [`${n} ${what}${n > 1 ? "s" : ""}`] : []);
+    const flags = [...count(errors, "station error"), ...count(warns, errors ? "warning" : "station warning")];
+    // on a bar short of room the errors stay: what comes before them goes first, each part whole (shell.css)
+    const lead = fs.length ? [`${liveN} stations`, ...(removed ? [`${removed} removed`] : [])] : [];
+    const text = [...lead, ...flags].join(", ");
+    if (summary.textContent !== text) {
+      const part = (t: string, cls = "") => {
+        const x = document.createElement("span");
+        x.className = cls;
+        x.textContent = t;
+        return x;
+      };
+      const before = part("", "lead");
+      if (flags.length) before.append(...lead.map((t) => part(`${t}, `)));
+      summary.replaceChildren(before, part((flags.length ? flags : lead).join(", "), "flags"));
+    }
+    summary.title = text
+      ? `${text}. The errors and warnings here are of the stations alone; the line summary and the options table count the whole line's, crossings and structures too`
       : "";
     const n = changedStations().size;
     const dirty = !!draftKey() && host.drafts.dirty(draftKey() as string);
@@ -2385,16 +2408,14 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
 
   /** A proposal of section.propose@1 on the draft, laid on it as one undo step, with the old page's words. */
   const propose = async (request: Record<string, unknown>, what: string): Promise<SectionProposal | null> => {
-    if (!ssi || !canEdit() || busy) return null;
+    const sent = ssi;
+    if (!sent || !canEdit() || busy) return null;
     busy = `${what}…`;
     renderLine();
     try {
       fullEngine ??= createEngine();
-      if (stashedSsi !== ssi) {
-        await fullEngine.stash(SSI_STASH, ssi);
-        stashedSsi = ssi;
-      }
-      const inp = solveInputOf(ssi, data(), sideDraft);
+      await stash(fullEngine, sent);
+      const inp = solveInputOf(sent, data(), sideDraft);
       const out = await fullEngine.solve(
         "section.propose",
         {
@@ -2403,7 +2424,7 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
           platforms: inp.platforms,
           access: inp.access,
           request,
-          ...(settingsOverride() ? { settings: { ...ssi.settings, ...settingsOverride() } } : {}),
+          ...(settingsOverride() ? { settings: { ...sent.settings, ...settingsOverride() } } : {}),
         },
         { engineBuild: host.events.status().engine_build ?? undefined, base: SSI_STASH },
       );
@@ -2479,16 +2500,14 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
 
   /** The paint review (2953-2983): each paint with what the rules give without it. */
   const reviewPaints = async () => {
-    if (!ssi || busy) return;
+    const sent = ssi;
+    if (!sent || busy) return;
     busy = "Comparing the paints with the rules…";
     renderLine();
     try {
       fullEngine ??= createEngine();
-      if (stashedSsi !== ssi) {
-        await fullEngine.stash(SSI_STASH, ssi);
-        stashedSsi = ssi;
-      }
-      const inp = solveInputOf(ssi, data(), sideDraft);
+      await stash(fullEngine, sent);
+      const inp = solveInputOf(sent, data(), sideDraft);
       const out = await fullEngine.solve(
         "section.propose",
         {
@@ -3158,6 +3177,14 @@ export async function mountSheet(el: HTMLElement, ctx: PaneContext): Promise<Mou
     // the run band's direction toggle sits over its header, at the right of the plot
     const rb = marks.find((m) => m.kind === "runtime-band") as { y0: number } | undefined;
     runToggle.hidden = !rb;
+    runNote.hidden = !!rb || h >= RUN_ROOM_PX || !runBand();
+    if (!runNote.hidden) {
+      const how = tablesShown() ? "fold the tables or maximise the sheet" : "maximise the sheet";
+      const text = `Speed band hidden, no room: ${how}`;
+      if (runNote.textContent !== text) runNote.textContent = text;
+      runNote.style.top = `${v.plot.y + 2}px`;
+      runNote.style.right = `${Math.max(0, w - (v.plot.x + v.plot.w)) + 4}px`;
+    }
     if (rb) showRunToggle(rb.y0, Math.max(0, w - (v.plot.x + v.plot.w)));
   };
   /** What the last frame on the canvas was drawn from, for the next drag step's regions. */

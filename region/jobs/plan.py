@@ -164,6 +164,8 @@ class Plan:
     contracts: dict[str, Any]
     key: str | None
     upstream_keys: dict[str, str] = field(default_factory=dict)
+    at: tuple[int, str | None] | None = None
+    """The store's newest seq and its epoch before the first read (None when the store cannot tell)."""
 
     @property
     def complete(self) -> bool:
@@ -318,6 +320,14 @@ class Planner:
                     return kept.whole()
             return self._plan_keep(type_name, scope, view, stack)
 
+    def outdated(self, plan: Plan, seq: int) -> bool:
+        """Whether ``plan`` was made before the write ``seq``, or on a database that was put back since. Plan again
+        then: something it read may have moved."""
+        if plan.at is None or self._state is None:
+            return False
+        now = self._state()
+        return plan.at != now and (plan.at[0] < seq or plan.at[1] != now[1])
+
     def _step(self) -> None:
         if self.pause is not None:
             self.pause(tuple(getattr(self._held, "types", ())))
@@ -347,6 +357,7 @@ class Planner:
     def _plan_keep(self, type_name: str, scope: str, view: View, stack: tuple) -> Plan:
         state = self._state() if self._state is not None else None
         out = self._plan(type_name, scope, view, stack)
+        out.at = state
         if state is not None and out.key is not None:
             kept = _Kept.of(out, state)
             with self._memo_lock:
@@ -445,7 +456,7 @@ MEMO = 256
 """How many complete plans the planner keeps for upstream reads (each holds its inputs, packed)."""
 
 
-def _store_state(store: Any) -> Callable[[], Any] | None:
+def _store_state(store: Any) -> Callable[[], tuple[int, str | None]] | None:
     """A function giving the store's state as plans see it (its newest seq and its epoch), or None when the store
     cannot tell (then nothing is kept)."""
     seq = getattr(store, "last_seq", None)
@@ -453,8 +464,8 @@ def _store_state(store: Any) -> Callable[[], Any] | None:
         return None
     epoch = getattr(store, "epoch", None)
 
-    def state() -> Any:
-        return (seq(), epoch() if callable(epoch) else None)
+    def state() -> tuple[int, str | None]:
+        return (int(seq()), epoch() if callable(epoch) else None)
 
     return state
 

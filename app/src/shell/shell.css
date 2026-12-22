@@ -246,6 +246,7 @@ table.grid input {
 }
 .opt-bar select {
   color: var(--text);
+  text-overflow: ellipsis;
   flex: 0 1 auto;
   min-width: 6em;
   max-width: 14em;
@@ -270,19 +271,36 @@ table.grid input {
   .opt:has([data-by="station"][aria-pressed="true"]) .opt-with {
     display: none;
   }
+  .opt-bar > label:has([data-testid="options-line"]) {
+    min-width: 10.5em;
+  }
+  .opt-bar > label:has([data-testid="options-base"]) {
+    min-width: 9em;
+  }
+  .opt:has([data-by="station"][aria-pressed="true"]) .opt-bar > label:has([data-testid="options-line"]) {
+    min-width: 5.5em;
+  }
   .opt:has([data-by="station"][aria-pressed="true"]) .opt-bar > label:has([data-testid="options-base"]) {
     min-width: 6em;
   }
 }
+/* Shown whole or not at all: text with no room wraps to a second line, which is not shown. */
 .opt-bar > .muted {
   flex: 0 1000 auto;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  height: 1.4em;
+  line-height: 1.4em;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+.opt-bar > .muted::before {
+  content: "";
+  height: 1.4em;
 }
 .opt-bar > .opt-context {
   flex-grow: 1;
-  text-align: right;
+  justify-content: flex-end;
 }
 .opt-scroll {
   flex: 0 1 auto;
@@ -441,7 +459,7 @@ table.opt-table td.failed .opt-v {
   padding: 3px 8px;
   font-size: 12px;
 }
-.opt-foot span:not(:empty) + span:not(:empty)::before {
+.opt-foot span:not(:empty) ~ span:not(:empty)::before {
   content: " ";
 }
 .opt-tip {
@@ -854,6 +872,17 @@ a {
   grid-area: tables;
   max-height: min(36vh, 40cqh);
 }
+/* The options table under it, or a low window: with no room for the plot and the tables both, the tables take the
+   plot's place when Ben asks for them. */
+@container (max-height: 540px) {
+  .sheet.wide.with-panel:not(.tables-hidden) > .sheet-canvas {
+    display: none;
+  }
+  .sheet.wide.with-panel:not(.tables-hidden) > .sheet-table {
+    grid-row: canvas-start / tables-end;
+    max-height: none;
+  }
+}
 .sp-head {
   display: flex;
   gap: 8px;
@@ -1027,6 +1056,50 @@ a {
 .sheet-bar > button,
 .sheet-bar > strong {
   flex-shrink: 0;
+}
+/* The profile's version, the solve time and the server's key give way before the stations and their errors. One that
+   has no room goes whole (it wraps to a line that is not shown) and never leaves a cut-off word; a message longer than
+   the bar is cut at its end. */
+.sheet-bar > .sheet-infos {
+  /* only what the others leave: the stations lose nothing, not a part of a pixel, while there is room here */
+  flex: 1 1 0;
+  display: flex;
+  flex-wrap: wrap;
+  height: 1.4em;
+  line-height: 1.4em;
+}
+.sheet-bar > span[data-testid="station-summary"] {
+  display: flex;
+}
+.sheet-bar .lead {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  height: 1.4em;
+  line-height: 1.4em;
+  overflow: hidden;
+  white-space: pre;
+}
+.sheet-bar .flags {
+  flex: none;
+  max-width: 100%;
+  line-height: 1.4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sheet-bar .lead::before,
+.sheet-infos::before {
+  content: "";
+  height: 1.4em;
+}
+.sheet-infos > span:not(:empty) {
+  min-width: 12em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 12px;
+  box-sizing: border-box;
 }
 
 /* Maximised (Shift+F, the Maximise button, a double-click on the tab): the plot fills the window with the bands
@@ -1408,8 +1481,17 @@ a {
   gap: 2px;
   z-index: 2;
 }
-.sheet-canvas .run-toggle[hidden] {
+.sheet-canvas .run-toggle[hidden],
+.sheet-canvas .run-note[hidden] {
   display: none;
+}
+.sheet-canvas .run-note {
+  position: absolute;
+  padding: 0 5px;
+  color: var(--muted);
+  background: var(--bg);
+  font-size: 11px;
+  pointer-events: none;
 }
 .sheet-canvas .run-toggle button {
   font-size: 10.5px;

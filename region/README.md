@@ -338,6 +338,7 @@ base.
   better; point at it for what the figure is. Depths and structure lengths are never coloured. There is no total score.
 - **Click a row** to open that scenario on the sheet; click a place ("at 6+930") to go there too. Back goes back on
   the sheet and leaves the table's rows as they are.
+- **It opens with the keyboard on it**: up and down move between the rows, Enter opens one on the sheet.
 - **Add a scenario** adds one, or makes a new one from the base. The cross takes a row out of the table; the scenario
   itself stays. A table holds 12 rows.
 - **By station** shows the depth of every station, a column for each scenario. "Only what differs" leaves out the
@@ -348,8 +349,11 @@ base.
   once, with its last known value, until the hub has the new one. No difference is shown while either side of it is
   being worked out. Only what the change touches is worked out again. An unsaved edit is not counted: its row says so.
 - When the hub does not answer, a line under the table says that these are the last values; it asks again by itself.
-- With the table open, or in a low window, the sheet has less height, so it folds its own tables away (the **Tables**
-  button brings them back). On a very low sheet the speed band is left out too; its times stay in the panel beside the plot.
+  A copy or a CSV made meanwhile says "last known, hub not connected" on every row, not "current".
+- With the table open, or in a low window, the sheet has less height, so it folds its own tables away. The **Tables**
+  button brings them back: under the plot, or on a very low sheet in the plot's place, until you press it again. The
+  speed band is left out when there is no room for it, and a line on the plot says so; its times stay in the panel
+  beside the plot. On a narrow bar the station count gives way before the errors do.
 - The errors in the sheet's top bar are those of the stations alone. The line summary and the options table count all
   of the line's, with structures and crossings, so their number is higher.
 - On a line whose sheet draws a design other than the saved one (Lines 2b and 10, for example) the station figures read

@@ -9,7 +9,7 @@ import { URL as NodeURL } from "node:url";
 import type { SolvedSection, StationFact } from "@cr/engine/contract";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Api } from "../../src/api/client.ts";
 import type { EventFeed, FeedMessage } from "../../src/api/events.ts";
 import { figure, fromSheet, valueText } from "../../src/core/figures.ts";
@@ -22,6 +22,29 @@ import { createEngine } from "../../src/engine/client.ts";
 import { buildLinePanel, type LineCtx } from "../../src/plugins/line-sheet/linepanel.ts";
 import { mountSheet } from "../../src/plugins/line-sheet/pane.ts";
 import { BASE, FakeHub } from "./fake_hub.ts";
+
+/** The whole solve's worker (the pane makes it itself, with no options): what it was sent, and how long that takes. */
+const worker = vi.hoisted(() => ({ on: false, sent: [] as { neighbours: object }[], solves: [] as number[], ms: 0 }));
+vi.mock("../../src/engine/client.ts", async (original) => {
+  const real = await original<typeof import("../../src/engine/client.ts")>();
+  return {
+    ...real,
+    createEngine: (o?: Parameters<typeof real.createEngine>[0]) =>
+      o || !worker.on
+        ? real.createEngine(o)
+        : {
+            stash: async (_key: string, x: { neighbours: object }) => {
+              await new Promise((ok) => setTimeout(ok, worker.ms));
+              worker.sent.push(x);
+            },
+            solve: async () => {
+              worker.solves.push(Object.keys(worker.sent.at(-1)?.neighbours ?? {}).length);
+              return { result: solved, ms: 0 };
+            },
+            dispose: () => {},
+          },
+  };
+});
 
 const RUN = JSON.parse(readFileSync(new NodeURL("./fixtures/run_result_line6.json", import.meta.url), "utf-8"));
 const solved = {
@@ -96,6 +119,7 @@ describe("the mounted sheet", () => {
   const wire = (rails: string[]) => ({
     contract: "section_solve_input/0",
     section_id: "SEC6",
+    platforms: [],
     crossings: [
       { c: 100, other: "SEC3", wid: "W3", oc: 5, kind: "metro", with: "Line 3" },
       { c: 200, other: "SEC10", wid: "W10", oc: 5, kind: "metro", with: "Line 10" },
@@ -274,6 +298,28 @@ describe("the mounted sheet", () => {
       expect(reads).toBe(2);
     } finally {
       close();
+    }
+  });
+
+  it("an input that comes while the last one is on its way to the worker is sent too, and solved on", async () => {
+    rails = ["W3"];
+    Object.assign(worker, { on: true, ms: 400, sent: [], solves: [] });
+    const { land, close } = await open();
+    try {
+      await until(() => reads === 1);
+      await wait(350); // the first input is on its way now
+      expect(worker.sent).toHaveLength(0);
+      rails = ["W3", "W10"];
+      land(RAIL, "SEC10");
+      await until(() => reads === 2);
+      await until(() => worker.solves.at(-1) === 2);
+      expect(worker.sent).toHaveLength(2);
+      await wait(600);
+      // on the newest one, and then no more
+      expect(worker.solves).toEqual([1, 2]);
+    } finally {
+      close();
+      worker.on = false;
     }
   });
 

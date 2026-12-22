@@ -517,7 +517,7 @@ def test_work_still_on_the_list_when_the_hub_stops_is_dropped_without_an_error(h
     sched.ask([leaf()])
     settle(sched)
     sched.stop()
-    sched._drain([("ready", "a.leaf", "T", True), ("ready", "a.leaf", "T", True)])
+    sched._drain([("ready", "a.leaf", "T", None), ("ready", "a.leaf", "T", None)])
     assert [r.getMessage() for r in caplog.records if r.levelname == "ERROR"] == []
 
 

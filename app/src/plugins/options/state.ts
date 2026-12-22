@@ -460,6 +460,32 @@ export async function sectionOfSel(host: Host, view: View, sel: Selection): Prom
   }
 }
 
+/** Ben opened the table himself: its pane takes the focus once it has drawn, unless he has gone on to something else
+ * (a click, a key) by then. */
+let wished = false;
+const wishers = new Set<() => void>();
+const drop = (): void => {
+  wished = false;
+  for (const type of ["pointerdown", "keydown"]) document.removeEventListener(type, drop, true);
+};
+export const focusWish = {
+  make(): void {
+    wished = true;
+    for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, drop, true);
+    for (const fn of [...wishers]) fn();
+  },
+  /** Whether the focus is still wished for; it is given once. */
+  take(): boolean {
+    const was = wished;
+    drop();
+    return was;
+  },
+  on(fn: () => void): () => void {
+    wishers.add(fn);
+    return () => wishers.delete(fn);
+  },
+};
+
 /** Open the table on a line (the sheet's button), or on the line selected (Ctrl+K). A table already open moves to
  * the line and keeps its base and scenarios. */
 export async function openOptions(host: Host, section: string | null): Promise<void> {
@@ -467,4 +493,5 @@ export async function openOptions(host: Host, section: string | null): Promise<v
   const id = section ?? (await sectionOfSel(host, host.view(), host.store.getState().sel)) ?? cur?.section ?? null;
   if (id) writeOpt(host, { base: "main", layers: null, ...cur, section: id });
   host.openPane("options");
+  focusWish.make();
 }

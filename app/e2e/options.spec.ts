@@ -586,3 +586,94 @@ test("Lines 10 and 2b, drawn on a design that is not the saved one: each figure 
   }
   expect(watch.consoleErrors).toEqual([]);
 });
+
+test("Line 6: on every common screen the errors, the run and the tables show whole or say why not", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(300_000);
+  const { sid, a } = await threeScenarios(request);
+  await openApp(page, `layer=${a}&sel=section:${sid}`);
+  await expect(page.getByTestId("station-summary")).toContainText("station error", { timeout: 90_000 });
+  await expect(page.getByTestId("run-toggle")).toBeVisible({ timeout: 90_000 });
+
+  /** Texts cut off or shown in part in the two bars, and controls past a bar's end. */
+  const cut = () =>
+    page.evaluate(() => {
+      const bad: string[] = [];
+      for (const bar of document.querySelectorAll(".sheet-bar, .opt-bar")) {
+        const end = bar.getBoundingClientRect().right;
+        for (const x of bar.children)
+          if (x.getBoundingClientRect().right > end) bad.push(`past the end: ${x.textContent}`);
+      }
+      const flags = document.querySelector(".sheet-bar .flags") as HTMLElement;
+      if (flags.scrollWidth > flags.clientWidth) bad.push(`cut: ${flags.textContent}`);
+      for (const box of document.querySelectorAll(".sheet-bar .lead, .sheet-infos, .opt-bar > .muted")) {
+        const b = box.getBoundingClientRect();
+        const text = document.createRange();
+        for (const n of box.childNodes) {
+          text.selectNodeContents(n);
+          // a long version or message ends in dots inside its own box
+          const r = (n instanceof HTMLElement && n.matches(".sheet-infos > span") ? n : text).getBoundingClientRect();
+          // on the line that shows, and yet not all of it inside
+          if (r.width && r.top < b.bottom - 4 && (r.left < b.left - 1 || r.right > b.right + 1))
+            bad.push(`in part: ${n.textContent}`);
+        }
+      }
+      return bad;
+    });
+  const sizes = [
+    [1280, 720],
+    [1280, 800],
+    [1366, 768],
+    [1440, 900],
+    [1536, 864],
+    [1600, 1000],
+    [1920, 1080],
+  ] as const;
+  const band = page.getByTestId("run-toggle");
+  const note = page.getByTestId("run-note");
+  for (const withTable of [false, true]) {
+    if (withTable) {
+      await page.getByTestId("sheet-options").click();
+      await full(page);
+      // opened by Ben, the table has the focus: the arrows work at once
+      await expect(row(page, "main").locator(".opt-open")).toBeFocused();
+    }
+    for (const [width, height] of sizes) {
+      const at = `${width} x ${height}${withTable ? " with the table" : ""}`;
+      await page.setViewportSize({ width, height });
+      await expect.poll(async () => (await band.isVisible()) !== (await note.isVisible()), { message: at }).toBe(true);
+      await expect.poll(cut, { message: at }).toEqual([]);
+      if (height >= 1000 || (!withTable && height >= 864)) await expect(band, at).toBeVisible();
+      if (await note.isVisible()) await expect(note).toContainText("maximise the sheet");
+      const tables = page.getByTestId("sheet-tables");
+      const folded = (await tables.getAttribute("aria-pressed")) === "false";
+      if (folded) await tables.click();
+      const room = () =>
+        page.locator('[data-pane="line-sheet"]').evaluate((root) => {
+          const box = (root.querySelector(".sheet-table") as HTMLElement).getBoundingClientRect();
+          const shown = [...root.querySelectorAll('[data-testid="station-table"] tr[data-platform]')].filter((tr) => {
+            const r = tr.getBoundingClientRect();
+            return r.top >= box.top && r.bottom <= box.bottom;
+          });
+          const plot = (root.querySelector(".sheet-canvas") as HTMLElement).clientHeight;
+          return { rows: shown.length >= 3, plot: plot === 0 || plot >= 255 };
+        });
+      await expect.poll(room, { message: `the tables, ${at}` }).toEqual({ rows: true, plot: true });
+      if (folded) await tables.click();
+    }
+  }
+
+  // from the command list too
+  await page.locator(".dv-tab", { hasText: "Options" }).locator(".dv-default-tab-action").click();
+  await expect(table(page)).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").fill("options");
+  await page
+    .locator(".palette li", { hasText: /options/i })
+    .first()
+    .click();
+  await full(page);
+  await expect(row(page, "main").locator(".opt-open")).toBeFocused();
+});

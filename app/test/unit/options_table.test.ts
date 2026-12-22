@@ -521,6 +521,24 @@ describe("Copy and CSV", () => {
       for (const [i, h] of (t[0] as string[]).entries()) if (h.includes("difference")) expect(x[i]).toBe("");
   });
 
+  it("with the hub away a file and a copy call no value current", () => {
+    const OLD = "last known, hub not connected";
+    const r = rows();
+    (r[1] as Shown).row.times.state = "updating";
+    const states = (t: string[][], i: number) => t.slice(1).map((x) => x[i]);
+    const s = states(read(scenariosCsv("Line 6", WHEN, usual, r, m, OLD)), 5);
+    expect(s.slice(0, 4)).toEqual([OLD, OLD, OLD, OLD]);
+    expect(s[4]).toMatch(/^last known, hub not connected; run times failed: /);
+    const t = read(stationsCsv("Line 6", WHEN, stationGrid(r, m), r, m, OLD));
+    const at = (t[0] as string[]).indexOf("main, state");
+    expect(new Set(states(t, at))).toEqual(new Set([OLD, "removed"]));
+    const copied = tableText(scenarioGrid(usual, r, m), OLD)
+      .split("\n")
+      .map((l) => l.split("\t")[1]);
+    expect(copied[1]).toBe(`base; ${OLD}`);
+    expect(copied.slice(1).every((x) => x?.endsWith(OLD))).toBe(true);
+  });
+
   it("the differences in a file are those on the screen", () => {
     const g = scenarioGrid(usual, rows(), ft);
     const [head, ...body] = read(scenariosCsv("Line 6", WHEN, usual, rows(), ft)) as [string[], ...string[][]];

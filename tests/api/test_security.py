@@ -149,7 +149,8 @@ def test_containment_fuzz_404(api):
     check()
     for raw in ("/api/v1/data/files/escape/secret.txt", "/api/v1/data/files/..%2fsecret.txt",
                 "/api/v1/data/files/%2e%2e/secret.txt", "/api/v1/data/hidden/x", "/api/v1/data/nope/ok.json",
-                "/..%2f..%2fsecret.txt", "/api/v1/data/files/sub", "/api/v1/data/files/C:/secret.txt"):
+                "/..%2f..%2fsecret.txt", "/api/v1/data/files/sub", "/api/v1/data/files/C:/secret.txt",
+                "/api/v1/data/files/ok.json/", "/api/v1/data/files/sub//ok.json", "/ok.json/"):
         status, body = _get_raw(app, raw)
         assert status == 404 and SECRET not in body, raw
     assert _get_raw(app, "/api/v1/data/files/ok.json")[0] == 200

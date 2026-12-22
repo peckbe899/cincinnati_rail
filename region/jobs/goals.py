@@ -40,10 +40,10 @@ def upsert(
     auto: bool = False,
 ) -> dict[str, Any]:
     """Create the goal or update it. ``watch``, ``pinned`` and ``expires`` change only when given (``expires=False``
-    means unchanged), and a goal watched for ever keeps no expiry when it is watched again for a while; a new
-    priority replaces the old one only when the goal is not watched or is more urgent. An upstream goal (``auto``)
-    that is watched already keeps the more urgent of the two priorities and the later of the two expiries: a watch on
-    something that needs it never makes the pane that watches it wait longer."""
+    means unchanged). A watch never ends sooner because the goal is watched again for a shorter while (one watched for
+    ever keeps no expiry): someone else counts on it. A new priority replaces the old one only when the goal is not
+    watched or is more urgent. An upstream goal (``auto``) that is watched already keeps the more urgent of the two
+    priorities: a watch on something that needs it never makes the pane that watches it wait longer."""
     now = now_iso()
     old = get(con, type, scope, view)
     if old is None:
@@ -74,10 +74,11 @@ def upsert(
             new_priority = int(priority)
         if expires is False:
             new_expires = old["expires"]
-        elif watch and old["watch"] and old["expires"] is None and not old["auto"]:
-            # a goal watched for ever (the live hub's background goals) stays so when a pane watches it for a while
+        elif watch and old["watch"] and old["expires"] is None:
+            # a goal watched for ever (the live hub's background goals, and what they stand on) stays so when a pane
+            # watches it, or something that needs it, for a while
             new_expires = None
-        elif kept and expires is not None and old["expires"] is not None:
+        elif watch and expires is not None and is_live(old):
             new_expires = max(float(old["expires"]), float(expires))
         else:
             new_expires = expires
@@ -127,6 +128,56 @@ def watched(con: sqlite3.Connection, *, keys: set[str] | None = None, errors: bo
         for r in con.execute(base + " AND state = 'error'", (now,)):
             found[(r["type"], r["scope"], r["view"])] = dict(r)
     return sorted(found.values(), key=lambda g: (g["priority"], g["type"], g["scope"], g["view"]))
+
+
+def out_of_step(con: sqlite3.Connection, type: str, scope: str, views: set[str]) -> list[dict[str, Any]]:
+    """The watched, unexpired goals in ``views`` that were planned on another output of ``(type, scope)`` than its goal
+    has now, the most urgent first. A goal planned on the same output is not among them, whatever ran again."""
+    ref = f"job:{type}/{scope}"
+    found = []
+    for view in views:
+        now = con.execute(
+            "SELECT r.output_hash FROM goal u JOIN result r ON r.key = u.latest_key AND r.status = 'ok' "
+            "WHERE u.type = ? AND u.scope = ? AND u.view = ?",
+            (type, scope, view),
+        ).fetchone()
+        if now is not None:
+            # the goals of the view first: they are far fewer than the results that ever stood on this one
+            found += con.execute(
+                "SELECT g.* FROM goal g CROSS JOIN result_dep d "
+                "ON d.key = COALESCE(g.want_key, g.latest_key) AND d.ref = ? AND d.ref_hash IS NOT ? "
+                "WHERE g.view = ? AND g.watch = 1 AND (g.expires IS NULL OR g.expires > ?)",
+                (ref, now[0], view, now_s()),
+            )
+    return sorted((dict(r) for r in found), key=lambda g: (g["priority"], g["type"], g["scope"], g["view"]))
+
+
+def astray(con: sqlite3.Connection, views: set[str]) -> list[dict[str, Any]]:
+    """The watched, unexpired goals in ``views`` that were planned on another output of any job than that job's goal has
+    now (``out_of_step`` for every job of the views at once)."""
+    found = []
+    for view in views:
+        found += con.execute(
+            "SELECT DISTINCT g.* FROM goal g CROSS JOIN result_dep d "
+            "ON d.key = COALESCE(g.want_key, g.latest_key) AND d.ref >= 'job:' AND d.ref < 'job;' "
+            "CROSS JOIN goal u ON u.type = substr(d.ref, 5, instr(d.ref, '/') - 5) "
+            "AND u.scope = substr(d.ref, instr(d.ref, '/') + 1) AND u.view = g.view "
+            "CROSS JOIN result r ON r.key = u.latest_key AND r.status = 'ok' AND r.output_hash IS NOT d.ref_hash "
+            "WHERE g.view = ? AND g.watch = 1 AND (g.expires IS NULL OR g.expires > ?)",
+            (view, now_s()),
+        )
+    return [dict(r) for r in found]
+
+
+def failed_with(con: sqlite3.Connection, words: str, views: set[str] | None) -> list[dict[str, Any]]:
+    """The watched, unexpired goals in ``views`` (None: every view) that failed before they had a key, with an error
+    that begins with ``words``."""
+    rows = con.execute(
+        "SELECT * FROM goal WHERE state = 'error' AND want_key IS NULL AND watch = 1 "
+        "AND (expires IS NULL OR expires > ?) ORDER BY priority, type, scope, view",
+        (now_s(),),
+    )
+    return [dict(r) for r in rows if str(r["error"]).startswith(words) and (views is None or r["view"] in views)]
 
 
 def pending(con: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -204,4 +255,17 @@ def wanting(con: sqlite3.Connection, type: str, key: str) -> list[dict[str, Any]
     return [dict(r) for r in con.execute("SELECT * FROM goal WHERE type = ? AND want_key = ?", (type, key))]
 
 
-__all__ = ["chain", "get", "is_live", "let_go", "pending", "set_state", "upsert", "wanting", "watched"]
+__all__ = [
+    "astray",
+    "chain",
+    "failed_with",
+    "get",
+    "is_live",
+    "let_go",
+    "out_of_step",
+    "pending",
+    "set_state",
+    "upsert",
+    "wanting",
+    "watched",
+]

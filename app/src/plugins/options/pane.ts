@@ -15,6 +15,7 @@ import { button, el, Grid } from "./grid.ts";
 import { baseNote, type GridModel, type Shown, scenarioGrid, stationGrid } from "./model.ts";
 import {
   designs,
+  focusWish,
   formatOpt,
   type Line,
   MAX_ROWS,
@@ -32,6 +33,8 @@ import {
 const NEW = "+new";
 /** The event stream may be away for a moment and be back before anyone needs to know. */
 const AWAY_MS = 1_000;
+/** What an export says of its values then. */
+const LAST_KNOWN = "last known, hub not connected";
 const AWAY =
   "The hub is not connected: these are the last values it gave. The table brings them up to date when it is back.";
 
@@ -142,7 +145,12 @@ export async function mountOptions(root: HTMLElement, ctx: PaneContext): Promise
     "div",
     { cls: "opt-bar", testid: "options-bar" },
     el("label", {}, el("span", { cls: "opt-word", text: "Line" }), lineSel),
-    el("label", {}, el("span", { cls: "opt-with", text: "Compare with" }), baseSel),
+    el(
+      "label",
+      {},
+      el("span", { cls: "opt-with" }, el("span", { cls: "opt-word", text: "Compare " }), "with"),
+      baseSel,
+    ),
     addSel,
     more,
     byGroup,
@@ -412,6 +420,7 @@ export async function mountOptions(root: HTMLElement, ctx: PaneContext): Promise
       w.timeline,
     ].join(" · ");
     context.title = `${context.textContent}: the year and the timeline of the top bar`;
+    lineSel.title = `The Metro line the table compares (${context.textContent})`;
   }
 
   let emptySig = "";
@@ -431,7 +440,16 @@ export async function mountOptions(root: HTMLElement, ctx: PaneContext): Promise
   }
   const isOther = (l: LayerMeta) => l.slug !== opt?.base && l.state !== "archived";
 
+  /** The lines and the scenarios are read, and the first choice of them made. */
+  let started = false;
   function render(): void {
+    draw();
+    if (started && focusWish.take())
+      (grid.root.hidden ? lineSel : grid.root.querySelector<HTMLElement>(".opt-open"))?.focus({
+        preventScroll: true,
+      });
+  }
+  function draw(): void {
     const line = lineOf(opt);
     renderBar(line);
     renderEmpty(line);
@@ -517,10 +535,13 @@ export async function mountOptions(root: HTMLElement, ctx: PaneContext): Promise
   }
 
   // ----------------------------------------------------------------------------------------------------- export
+  /** Why the values are only the last ones known, or null: known the moment the stream is gone, before it is said. */
+  const lastKnown = (): string | null =>
+    rows.trouble || away || host.events.status().state !== "open" ? LAST_KNOWN : null;
   async function copy(): Promise<void> {
     if (!model) return;
     try {
-      await navigator.clipboard.writeText(tableText(model));
+      await navigator.clipboard.writeText(tableText(model, lastKnown()));
       host.toast({ text: "The table is on the clipboard.", level: "info", ttl: 3000 });
     } catch {
       host.toast({
@@ -537,8 +558,8 @@ export async function mountOptions(root: HTMLElement, ctx: PaneContext): Promise
     const shownFigs = shownFigures(columns).filter((f) => model?.cols.some((c) => c.id === f.id));
     const text =
       by === "station"
-        ? stationsCsv(line.name, when(), model, list, host.units)
-        : scenariosCsv(line.name, when(), shownFigs, list, host.units);
+        ? stationsCsv(line.name, when(), model, list, host.units, lastKnown())
+        : scenariosCsv(line.name, when(), shownFigs, list, host.units, lastKnown());
     download(name, new Blob([text], { type: "text/csv;charset=utf-8" }));
   }
 
@@ -594,6 +615,7 @@ export async function mountOptions(root: HTMLElement, ctx: PaneContext): Promise
       }
     }),
     host.units.onChange(() => soon()),
+    focusWish.on(() => soon()),
     host.drafts.subscribe(() => draftsNow()),
     onLayers(() => void readLayers()),
     host.store.subscribe((s, p) => {
@@ -625,6 +647,7 @@ export async function mountOptions(root: HTMLElement, ctx: PaneContext): Promise
   if (first) show(settle(first));
   else if (sheetSection && lines.some((l) => l.id === sheetSection))
     show(settle({ section: sheetSection, base: "main", layers: null }));
+  started = true;
   render();
 
   return {

@@ -95,13 +95,14 @@ afterAll(async () => {
 });
 
 const subs = new Set<(m: FeedMessage) => void>();
+let stream: "open" | "closed" = "open";
 const feed = (): EventFeed => ({
   shared: false,
   subscribe: (fn) => {
     subs.add(fn);
     return () => subs.delete(fn);
   },
-  status: () => ({ type: "status", state: "open", reconnected: false, epoch: "e", seq: 0, engine_build: null }),
+  status: () => ({ type: "status", state: stream, reconnected: false, epoch: "e", seq: 0, engine_build: null }),
   reconnect: () => {},
   close: () => {},
 });
@@ -174,6 +175,7 @@ afterEach(async () => {
   document.body.replaceChildren();
   for (const a of [posts, gets, released, opened, toasts]) a.length = 0;
   down = false;
+  stream = "open";
   lost = "";
   vi.restoreAllMocks();
 });
@@ -382,6 +384,58 @@ describe("the options pane", () => {
     down = false;
     send({ ...status, state: "open", reconnected: true });
     await until(() => by("options-trouble").textContent === "" && !el.querySelector(".old"));
+  });
+
+  it("with the stream gone, what is copied and exported is called the last known, at once", async () => {
+    await mount(`/w/design?opt=${SEC},main,bend-moved`);
+    await filled();
+    const texts: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (t: string) => void texts.push(t) },
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const files: Blob[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((b) => {
+      files.push(b as Blob);
+      return "blob:x";
+    });
+    stream = "closed";
+    by("options-copy").click();
+    by("options-csv").click();
+    await until(() => texts.length === 1 && files.length === 1);
+    const file = await (files[0] as Blob).text();
+    for (const text of [texts[0], file]) {
+      expect(text).not.toContain("current");
+      expect(text?.match(/last known, hub not connected/g)).toHaveLength(2);
+    }
+  });
+
+  it("opened by Ben it takes the focus on the base's name; opened by a link, or once he has gone on, it does not", async () => {
+    const url = `/w/design?opt=${SEC},main,bend-moved`;
+    const name = () => q('tr[data-row="main"] .opt-open');
+    await mount(url);
+    await filled();
+    expect(document.activeElement).toBe(document.body);
+    // already open: the button and Ctrl+K go to it all the same
+    await host.runCommand("options.open", SEC);
+    await until(() => document.activeElement === name());
+    // it is given once: a new value does not take it back
+    by("options-line").focus();
+    host.units.set("ft");
+    await tick(20);
+    expect(document.activeElement).toBe(by("options-line"));
+    mounted?.dispose();
+    await host.runCommand("options.open", SEC);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true }));
+    await mount(url);
+    await filled();
+    expect(document.activeElement).toBe(document.body);
+    // with no line there is no row: the line picker
+    mounted?.dispose();
+    await mount("/w/design");
+    await host.runCommand("options.open");
+    await until(() => document.activeElement === by("options-line"));
   });
 
   it("a scenario the hub no longer has goes out of the table and the URL, and the others stay fresh", async () => {
